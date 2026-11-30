@@ -58,7 +58,21 @@ function settingsDraft(){
 
 function isCaptureDetail(){return !!selected&&job?.status!=='succeeded';}
 function minimumPhotos(){return selected?.kind==='fixture'?3:(health?.min_capture_frames??12);}
+function focusLibraryCard(id:string,previousIndex:number){
+  if(!sessions.length){document.querySelector<HTMLButtonElement>('#empty-new')?.focus();return;}
+  const index=sessions.findIndex(s=>s.id===id);
+  const target=sessions[index<0?Math.min(previousIndex,sessions.length-1):index];
+  document.querySelector<HTMLButtonElement>(`.project-card[data-session="${CSS.escape(target.id)}"]`)?.focus();
+}
 function render(){
+  const focused=document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const focusedCard=focused?.closest<HTMLElement>('.project-card');
+  const previousIndex=focusedCard ? page*6+Array.from(app.querySelectorAll('.project-card')).indexOf(focusedCard) : -1;
+  if(!selected && focusedCard){
+    const index=sessions.findIndex(s=>s.id===focusedCard.dataset.session);
+    if(index>=0)page=Math.floor(index/6);
+  }
+  const libraryButton=focused?.closest('.library-view') ? focused.id : '';
   const oldStage=app.querySelector<HTMLElement>('.stage');
   const key=selected&&(job?.status==='succeeded'?`model-${job.id}`:cameraStream?`camera-${selected.id}`:'');
   const preserve=!!key&&oldStage?.dataset.key===key;
@@ -86,6 +100,8 @@ function render(){
   const newStage=app.querySelector<HTMLElement>('.stage');
   if(preserve&&newStage)newStage.replaceWith(oldStage!);
   createIcons({icons});bind();bindSettings();syncPanels();
+  if(!selected && focusedCard)focusLibraryCard(focusedCard.dataset.session!,Math.max(previousIndex,0));
+  else if(!selected && libraryButton)document.getElementById(libraryButton)?.focus();
   if(cameraStream&&!preserve){const video=document.querySelector<HTMLVideoElement>('#camera-video');if(video){video.srcObject=cameraStream;void video.play().catch(()=>{});}}
   if(selected&&job?.status==='succeeded'&&!preserve){
     const container=document.querySelector<HTMLElement>('#viewer');
@@ -94,7 +110,15 @@ function render(){
     }).catch(error=>{const hint=container.querySelector('.viewer-loading');if(hint)hint.textContent='模型加载失败：'+error.message;});
   }
 }
-function sidebarProject(s:Session){return `<button class="project-item ${s.id===selected?.id?'active':''}" data-session="${s.id}" title="${esc(s.name)}"><span class="project-icon">${icon(s.kind==='fixture'?'aperture':'box')}</span><span class="project-item-copy"><strong>${esc(s.name)}</strong><small>${s.frame_count??s.frames?.length??0} 张照片 <span>${date(s.created)}</span></small></span><span class="project-status ${s.job?.status??'draft'}" title="${label(s.job)}"></span></button>`;}
+const finishTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+function resultMetadata(job:Job|undefined){
+  if(job?.status!=='succeeded')return '';
+  const count=job.report?.gaussians;
+  const gaussians=typeof count==='number' && Number.isFinite(count) ? `<span>${number(count)} 个高斯</span>` : '';
+  const finished=Number.isFinite(job.updated) ? `<span>${finishTime.format(job.updated*1000)} 完成</span>` : '';
+  return gaussians||finished ? `<small class="result-meta">${gaussians}${finished}</small>` : '';
+}
+function sidebarProject(s:Session){return `<button class="project-item ${s.id===selected?.id?'active':''}" data-session="${s.id}" title="${esc(s.name)}"><span class="project-icon">${icon(s.kind==='fixture'?'aperture':'box')}</span><span class="project-item-copy"><strong>${esc(s.name)}</strong><small>${s.frame_count??s.frames?.length??0} 张照片 <span>${date(s.created)}</span></small>${resultMetadata(s.job)}</span><span class="project-status ${s.job?.status??'draft'}" title="${label(s.job)}"></span></button>`;}
 function libraryView(ready:number){
   const pages=Math.max(1,Math.ceil(sessions.length/6));page=Math.min(page,pages-1);
   const visible=sessions.slice(page*6,page*6+6);
@@ -103,7 +127,7 @@ function libraryView(ready:number){
     <div class="pagination"><span>照片、模型和任务都保留在本地</span><div><button class="icon-button" id="previous-page" aria-label="上一页" ${page===0?'disabled':''}>${icon('chevron-left')}</button><span>${page+1} / ${pages}</span><button class="icon-button" id="next-page" aria-label="下一页" ${page===pages-1?'disabled':''}>${icon('chevron-right')}</button></div></div>
   </main>`;
 }
-function card(s:Session){return `<button class="project-card" data-session="${s.id}"><div class="card-image">${s.job?.status==='succeeded'?`<img src="/api/jobs/${s.job.id}/artifacts/thumbnail.jpg" alt="${esc(s.name)}${s.job?.report?.thumbnail_source==='input_photo'?'采集封面':'重建预览'}">${s.job?.report?.thumbnail_source==='input_photo'?'<span class="cover-label">采集封面</span>':''}`:`<span class="card-empty-icon">${icon(s.kind==='fixture'?'aperture':'scan')}</span>`}${badge(s.job)}</div><div class="card-caption"><strong>${esc(s.name)}</strong><div><span>${s.frame_count??0} 张照片</span><span>${date(s.created)}</span></div></div></button>`;}
+function card(s:Session){return `<button class="project-card" data-session="${s.id}"><div class="card-image">${s.job?.status==='succeeded'?`<img src="/api/jobs/${s.job.id}/artifacts/thumbnail.jpg" alt="${esc(s.name)}${s.job?.report?.thumbnail_source==='input_photo'?'采集封面':'重建预览'}">${s.job?.report?.thumbnail_source==='input_photo'?'<span class="cover-label">采集封面</span>':''}`:`<span class="card-empty-icon">${icon(s.kind==='fixture'?'aperture':'scan')}</span>`}${badge(s.job)}</div><div class="card-caption"><strong>${esc(s.name)}</strong><div><span>${s.frame_count??0} 张照片</span><span>${date(s.created)}</span></div>${resultMetadata(s.job)}</div></button>`;}
 function projectView(){
   if(isCaptureDetail())return captureDetail();
   const s=selected!,frames=s.frames??[],running=active(job),report=job?.report;
@@ -224,8 +248,17 @@ async function reloadSelected(){
 }
 function goLibrary(updateUrl=true){
   if(busy||takingFrame){toast('请等待当前照片处理完成');return;}
-  closeDialog();stopCamera();navigationRequest++;selected=null;job=null;menuOpen=false;inspectorOpen=false;if(updateUrl)setProjectUrl(null);render();
-  void refreshList().then(()=>{if(!selected)render();}).catch(error=>toast(error.message,true));
+  const id=selected?.id;
+  const index=id ? sessions.findIndex(s=>s.id===id) : -1;
+  if(index>=0)page=Math.floor(index/6);
+  closeDialog();stopCamera();const request=++navigationRequest;selected=null;job=null;menuOpen=false;inspectorOpen=false;
+  if(updateUrl)setProjectUrl(null);
+  render();
+  if(id)focusLibraryCard(id,Math.max(index,0));
+  void api<Session[]>('/sessions').then(updated=>{
+    if(selected || request!==navigationRequest || JSON.stringify(updated)===JSON.stringify(sessions))return;
+    sessions=updated;render();
+  }).catch(error=>toast(error.message,true));
 }
 async function reconstruct(){
   if(!selected)return;
@@ -312,7 +345,32 @@ function showPhotos(){
 }
 function showPhoto(index:number){
   if(!selected)return;const frames=selected.frames??[];const f=frames[index];if(!f)return;
-  const root=dialog(`照片 ${index+1} / ${frames.length}`,`<div class="photo-large"><img src="${thumb(selected,f)}" alt="采集照片 ${index+1}"></div><div class="photo-navigation"><button class="button secondary" id="photo-prev" ${index===0?'disabled':''}>${icon('chevron-left')}上一张</button><button class="text-button" id="photo-grid">全部照片</button><button class="button secondary" id="photo-next" ${index===frames.length-1?'disabled':''}>下一张${icon('chevron-right')}</button></div>`,'photo-dialog');
+  const root=dialog(`照片 ${index+1} / ${frames.length}`,`<div class="photo-large" tabindex="0" aria-label="照片查看区域"><img draggable="false" src="${thumb(selected,f)}" alt="采集照片 ${index+1}"></div><div class="photo-navigation"><button class="button secondary" id="photo-prev" ${index===0?'disabled':''}>${icon('chevron-left')}上一张</button><button class="text-button" id="photo-size" aria-pressed="false">实际大小</button><button class="text-button" id="photo-grid">全部照片</button><button class="button secondary" id="photo-next" ${index===frames.length-1?'disabled':''}>下一张${icon('chevron-right')}</button></div>`,'photo-dialog');
+  const pane=root.querySelector<HTMLElement>('.photo-large')!;
+  const image=pane.querySelector('img')!;
+  const size=root.querySelector<HTMLButtonElement>('#photo-size')!;
+  function toggleSize(event?:MouseEvent){
+    const rect=image.getBoundingClientRect();
+    const x=event && rect.width ? (event.clientX-rect.left)/rect.width : .5;
+    const y=event && rect.height ? (event.clientY-rect.top)/rect.height : .5;
+    const actual=pane.classList.toggle('actual-size');
+    size.setAttribute('aria-pressed',String(actual));
+    size.textContent=actual?'适应窗口':'实际大小';
+    if(actual)pane.scrollTo(x*image.offsetWidth-pane.clientWidth/2,y*image.offsetHeight-pane.clientHeight/2);
+    else pane.scrollTo(0,0);
+  }
+  size.onclick=()=>toggleSize();
+  pane.ondblclick=event=>toggleSize(event);
+  let drag:{id:number;x:number;y:number;left:number;top:number}|null=null;
+  pane.onpointerdown=event=>{
+    if(event.pointerType!=='mouse'||event.button!==0||!pane.classList.contains('actual-size'))return;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:pane.scrollLeft,top:pane.scrollTop};
+    pane.setPointerCapture(event.pointerId);
+  };
+  pane.onpointermove=event=>{
+    if(drag?.id===event.pointerId)pane.scrollTo(drag.left+drag.x-event.clientX,drag.top+drag.y-event.clientY);
+  };
+  pane.onlostpointercapture=()=>{drag=null;};
   root.querySelector('#photo-prev')!.addEventListener('click',()=>showPhoto(index-1));root.querySelector('#photo-next')!.addEventListener('click',()=>showPhoto(index+1));root.querySelector('#photo-grid')!.addEventListener('click',showPhotos);
 }
 function showAdvanced(){
