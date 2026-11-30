@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, matchesJobTarget, sampleVideoTimes } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, matchesJobTarget, reportPhotoIndex, sampleVideoTimes } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -45,4 +45,18 @@ test('video sampling respects duration and available frame slots',()=>{
   assert.deepEqual(sampleVideoTimes(.03,20),[0]);
   for(const duration of [0,Infinity,NaN,301])assert.throws(()=>sampleVideoTimes(duration,20));
   assert.throws(()=>sampleVideoTimes(10,0));
+});
+
+test('report photo links require the frozen photo name or a posed import name', () => {
+  const frames = [
+    {id:'left', metadata:{source:'posed', original_name:'0123-room.JPG'}},
+    {id:'right', metadata:{source:'posed', original_name:'window.jpg'}},
+  ];
+  assert.equal(reportPhotoIndex('0001-right.jpg',frames,false),1);
+  assert.equal(reportPhotoIndex('0000-right.jpg',frames,false),-1);
+  assert.equal(reportPhotoIndex('0001-old.jpg',frames,false),-1);
+  assert.equal(reportPhotoIndex('0123-room.JPG',frames,true),0);
+  assert.equal(reportPhotoIndex('window.jpg',frames,true),1);
+  assert.equal(reportPhotoIndex('window.jpg',frames,false),-1);
+  assert.equal(reportPhotoIndex('0000-left.jpg',frames,true),0);
 });

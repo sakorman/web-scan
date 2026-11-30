@@ -45,3 +45,17 @@ export function sampleVideoTimes(duration:number, slots:number):number[]{
   const end=Math.max(0,duration-.08);
   return Array.from({length:count},(_,index)=>count===1?0:Math.min(end,index*duration/count));
 }
+
+export function reportPhotoIndex(
+  name: string,
+  frames: ReadonlyArray<{id: string; metadata?: {source?: string; original_name?: string}}>,
+  posed: boolean,
+): number {
+  if (posed) {
+    const original = frames.findIndex(frame =>
+      frame.metadata?.source === 'posed' && frame.metadata.original_name === name);
+    if (original >= 0) return original;
+  }
+  return frames.findIndex((frame, index) =>
+    name === `${String(index).padStart(4, '0')}-${frame.id}.jpg`);
+}
