@@ -4,6 +4,10 @@
 
 ## 2026-11-30
 
+### 三组实拍模型完成同起点漫游转向对照
+
+六份已有模型从首张照片做相同拖动。实验位姿下，desk 键位模糊，office 窗框横档难辨，pipes 下部管件与前景混在一起。COLMAP 位姿模型保留了更多轮廓。此次只检查原地转向，后续优先验证初始化，再检查移动时的遮挡。[漫游截图与方法](docs/ORDERED-RGB-POSE.md#漫游转向对照) · [实验提交](https://github.com/sakorman/web-scan/commit/a30b3a6)
+
 ### 纯照片 Metal 位姿可训练 3DGS，轨迹精度仍低于 COLMAP
 
 加入独立单目求姿入口。启用跨帧描述子恢复后，desk、office、pipes 分别定位 24/96、17/26、6/14 张，同内参 COLMAP 三组全部定位。desk 共同 24 张的位置误差为 28.73 厘米，COLMAP 为 2.20 厘米。三组各训练两份模型，实验路线的留出 SSIM 均较低。保留为离线实验，下一步验证两视图初始化的方向和跨片段重定位。[实测、截图与复现](docs/ORDERED-RGB-POSE.md) · [纯照片基线提交](https://github.com/sakorman/web-scan/commit/ac57b9a) · [全局 SfM 论文](https://arxiv.org/abs/2407.20219v2)
