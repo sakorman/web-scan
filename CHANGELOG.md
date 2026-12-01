@@ -4,6 +4,10 @@
 
 ## 2026-12-01
 
+### M5 反向光栅化按行读取像素
+
+重写 Brush 反向光栅化的线程像素分配，三个数值参考用例通过。两轮同模型 500 步更新中，pipes、office、desk 平均用时分别减少 1.44%、2.16%、0.35%，desk 两次方向相反，保留实验补丁。另对不透明度学习率做 12 次从头重建，调高后 office 与 pipes 的留出画质均下降，放弃该参数。下一步测融合损失和图像梯度的读写成本。[结果、补丁与漫游截图](docs/BRUSH-BACKWARD-ROWS.md) · [项目基线](https://github.com/sakorman/web-scan/commit/164a46f) · [SprintGS](https://arxiv.org/abs/2611.33796v1)
+
 ### Apple M5 的一秒短训练画质
 
 在两段各 97 张的 TUM 桌面实拍上复用位姿，Brush 经 Metal 训练 16 步、评估并导出 SH3 用时 0.83–1.00 秒。留出 PSNR 仅 7.97–9.24 dB，键盘和显示器边缘难辨，放弃将 16 步用于成品或首屏模型。下一步测试带颜色和几何约束的初始化。[实测与同视角截图](docs/TUM-DENSE-RGB.md#apple-m5-短训练) · [4000 步基线提交](https://github.com/sakorman/web-scan/commit/fd4d44e) · [LoCoSplat 论文](https://arxiv.org/abs/2610.04351)

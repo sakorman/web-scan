@@ -1,0 +1,42 @@
+--- a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
++++ b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
+@@ -66,23 +66,23 @@
+ @compute
+ @workgroup_size(THREAD_COUNT, 1, 1)
+ fn main(
+-    @builtin(global_invocation_id) global_id: vec3u,
++    @builtin(workgroup_id) tile_group: vec3u,
+     @builtin(local_invocation_index) local_idx: u32,
+     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32
+ ) {
+     var pix_locs = array<vec2u, PIXELS_PER_THREAD>();
+-    var pix_ids = array<u32, PIXELS_PER_THREAD>();
++    let tile_id = tile_group.x;
++    let origin = vec2u(tile_id % uniforms.tile_bounds.x, tile_id / uniforms.tile_bounds.x) * helpers::TILE_WIDTH;
+     var v_outs = array<vec4f, PIXELS_PER_THREAD>();
+     var pix_outs = array<vec4f, PIXELS_PER_THREAD>();
+     var dones = array<bool, PIXELS_PER_THREAD>();
+     var rgb_pixel_finals = array<vec3f, PIXELS_PER_THREAD>();
+ 
+     for (var i = 0u; i < PIXELS_PER_THREAD; i++) {
+-        // Process 4 consecutive pixels in the original linear order
+-        let thread_id = global_id.x * PIXELS_PER_THREAD + i;
+-        pix_locs[i] = helpers::map_1d_to_2d(thread_id, uniforms.tile_bounds.x);
++        // Adjacent lanes fetch adjacent pixels on each pass through the tile.
++        let pixel = local_idx + i * THREAD_COUNT;
++        pix_locs[i] = origin + vec2u(pixel % helpers::TILE_WIDTH, pixel / helpers::TILE_WIDTH);
+         let pix_id = pix_locs[i].x + pix_locs[i].y * uniforms.img_size.x;
+-        pix_ids[i] = pix_id;
+ 
+         if pix_locs[i].x < uniforms.img_size.x && pix_locs[i].y < uniforms.img_size.y {
+             let final_color = output[pix_id];
+@@ -97,9 +97,6 @@
+ 
+         pix_outs[i] = vec4f(0.0, 0.0, 0.0, 1.0);
+     }
+-
+-    let tile_loc = vec2u(pix_locs[0].x / helpers::TILE_WIDTH, pix_locs[0].y / helpers::TILE_WIDTH);
+-    let tile_id = tile_loc.x + tile_loc.y * uniforms.tile_bounds.x;
+ 
+     // have all threads in tile process the same gaussians in batches
+     // first collect gaussians between the bin counts.
