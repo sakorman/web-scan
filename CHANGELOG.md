@@ -4,6 +4,10 @@
 
 ## 2026-12-01
 
+### Apple M5 的一秒短训练画质
+
+在两段各 97 张的 TUM 桌面实拍上复用位姿，Brush 经 Metal 训练 16 步、评估并导出 SH3 用时 0.83–1.00 秒。留出 PSNR 仅 7.97–9.24 dB，键盘和显示器边缘难辨，放弃将 16 步用于成品或首屏模型。下一步测试带颜色和几何约束的初始化。[实测与同视角截图](docs/TUM-DENSE-RGB.md#apple-m5-短训练) · [4000 步基线提交](https://github.com/sakorman/web-scan/commit/fd4d44e) · [LoCoSplat 论文](https://arxiv.org/abs/2610.04351)
+
 ### 连续桌面照片密集取样改善留出画质
 
 同一拍摄区间从 25 张增至 97 张，COLMAP 位姿下四张共同留出照片的平均 PSNR 在 xyz、desk 分别提高 1.67、2.57 dB，SSIM 也提高。自研位姿在两段均定位 97/97 张，13 个留出视角的画质仍低于 COLMAP。模型点数和训练照片数随采样变化，每段只覆盖约六秒。下一步拆分相机与初始点云的影响。[实测、模型大小与漫游对照](docs/TUM-DENSE-RGB.md) · [位姿实验提交](https://github.com/sakorman/web-scan/commit/a30b3a6)
