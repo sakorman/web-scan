@@ -4,6 +4,10 @@
 
 ## 2026-12-07
 
+### 定位 1024 训练首次细化时的画质波动
+
+固定起始 SH3 模型与真实训练视角顺序，在 M5 上回放八次。首次细化前后，四次运行的平均留出 PSNR 极差在 pipes 从 0.00027 dB 扩至 1.4643 dB，在 office 从 0.00126 dB 扩至 0.21210 dB。同一引擎重复也有差异。回放只覆盖 101 步，包含额外导出与评分。下一步锁定同一批父高斯及其偏移，分开检查采样与分裂。[数据、程序与截图](docs/FUSED-REPLAY.md) · [SprintGS](https://arxiv.org/abs/2611.33796) · [1024 训练对照](https://github.com/sakorman/web-scan/commit/9d1aecf)
+
 ### 1024 精细档的融合损失验收
 
 Apple M5 串行完成 12 次 6,000 步实拍训练。融合后 pipes 从 208.19 秒降至 96.32 秒，但留出 PSNR 降低 0.681 dB。office 从 204.95 秒降至 97.07 秒，留出 SSIM 降低 0.00832。两组均超出画质容差，1024 精细档保留原版损失。三组进程峰值 footprint 平均减少 86–187 MiB。新增固定图像梯度核对，19 张留出图的最大相对 L2 误差为 0.0072%。下一步对齐同一浮点模型在首次增点前后的更新。[报告与截图](docs/BRUSH-FUSED-1024.md) · [SprintGS](https://arxiv.org/html/2611.33796v1) · [512 档实现](https://github.com/sakorman/web-scan/commit/30413ef)
