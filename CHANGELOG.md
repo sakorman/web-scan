@@ -4,6 +4,10 @@
 
 ## 2026-12-07
 
+### 分裂位置偏移减半的多视角对照
+
+M5 上八次实拍回放，每次固定同一批父高斯，只改变分裂偏移。减半后 pipes 的平均留出 PSNR 提高 0.301 dB，office 下降 0.030 dB，放弃统一减半。实验需额外保存中心坐标，仅测首次细化后的即时画质。零偏移仍有波动，下一步分开测尺度和不透明度调整。[报告、补丁与逐视角结果](docs/SPLIT-OFFSET.md) · [3DGS](https://arxiv.org/abs/2308.04079) · [上轮回放](https://github.com/sakorman/web-scan/commit/59baebb)
+
 ### 定位 1024 训练首次细化时的画质波动
 
 固定起始 SH3 模型与真实训练视角顺序，在 M5 上回放八次。首次细化前后，四次运行的平均留出 PSNR 极差在 pipes 从 0.00027 dB 扩至 1.4643 dB，在 office 从 0.00126 dB 扩至 0.21210 dB。同一引擎重复也有差异。回放只覆盖 101 步，包含额外导出与评分。下一步锁定同一批父高斯及其偏移，分开检查采样与分裂。[数据、程序与截图](docs/FUSED-REPLAY.md) · [SprintGS](https://arxiv.org/abs/2611.33796) · [1024 训练对照](https://github.com/sakorman/web-scan/commit/9d1aecf)

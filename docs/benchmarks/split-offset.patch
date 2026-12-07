@@ -1,0 +1,68 @@
+--- a/crates/brush-train/src/train.rs
++++ b/crates/brush-train/src/train.rs
+@@ -52,6 +52,7 @@
+     optim: Option<OptimizerType>,
+
+     ssim: Option<Ssim<DiffBackend>>,
++    pub split_centers: Option<Tensor<MainBackend, 2>>,
+     fused_rgb: bool,
+
+     bounds: BoundingBox,
+@@ -94,6 +95,7 @@
+             optim: None,
+             refine_record: None,
+             ssim,
++            split_centers: None,
+             fused_rgb: std::env::var("WEBSCAN_FUSED_LOSS").as_deref() == Ok("1"),
+             bounds,
+             #[cfg(not(target_family = "wasm"))]
+@@ -510,6 +512,12 @@
+                     * cur_log_scale.clone().exp(),
+             );
+
++            // Both children share this center before the opposite offsets are applied.
++            self.split_centers = Some(Tensor::cat(
++                vec![splats.means.val().inner(), cur_means.clone()],
++                0,
++            ));
++
+             // Shrink & offset existing splats.
+             splats.means = splats.means.map(|m| {
+                 let new_means = m
+--- a/crates/brush-process/examples/fused_replay.rs
++++ b/crates/brush-process/examples/fused_replay.rs
+@@ -61,7 +61,7 @@
+             sample.psnr.into_scalar(),
+             sample.ssim.into_scalar()
+         );
+-        if name == "post101" {
++        if name != "pre101" {
+             let values = sample
+                 .rendered
+                 .into_data_async()
+@@ -71,7 +71,7 @@
+             let img = image::Rgb32FImage::from_raw(w as u32, h as u32, values).unwrap();
+             image::DynamicImage::from(img)
+                 .into_rgb8()
+-                .save(dir.join(format!("{id}.png")))?;
++                .save(dir.join(format!("{name}-{id}.png")))?;
+         }
+     }
+     Ok(())
+@@ -168,6 +168,15 @@
+         splats = refined;
+     }
+     save(dir, "post101", splats.valid()).await?;
+-    score(dir, "post101", eval, &splats.valid(), &device).await?;
++    let full = splats.valid();
++    score(dir, "post101", eval, &full, &device).await?;
++    let centers = trainer.split_centers.expect("expected a nonempty first split");
++    let displacement = full.means.val() - centers.clone();
++    for (name, factor) in [("half", 0.5f32), ("zero", 0.0f32)] {
++        let mut variant = full.clone();
++        variant.means = variant.means.map(|_| centers.clone() + displacement.clone() * factor);
++        save(dir, name, variant.clone()).await?;
++        score(dir, name, eval, &variant, &device).await?;
++    }
+     Ok(())
+ }
