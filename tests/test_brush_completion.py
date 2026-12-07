@@ -97,3 +97,43 @@ def test_overall_deadline_still_terminates_child(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="超过一小时"):
         run(deadline)
     assert process.terminated and waits[-1] == 10
+
+
+@pytest.mark.parametrize(
+    "resolution,arch,override,disabled,available,selected",
+    [
+        (512, "arm64", False, False, True, True),
+        (1024, "arm64", False, False, True, False),
+        (512, "x86_64", False, False, True, False),
+        (512, "arm64", True, False, True, False),
+        (512, "arm64", False, True, True, False),
+        (512, "arm64", False, False, False, False),
+    ],
+)
+def test_selects_installed_metal_engine(tmp_path, monkeypatch, resolution, arch,
+                                        override, disabled, available, selected):
+    binary = tmp_path / "brush_app"
+    fused = tmp_path / "brush_app_fused"
+    if available:
+        fused.touch(mode=0o755)
+    monkeypatch.setattr(brush, "executable", lambda: binary)
+    monkeypatch.setattr(brush.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(brush.platform, "machine", lambda: arch)
+    monkeypatch.delenv("WEBSCAN_BRUSH", raising=False)
+    monkeypatch.delenv("WEBSCAN_FUSED_LOSS", raising=False)
+    if override:
+        monkeypatch.setenv("WEBSCAN_BRUSH", str(binary))
+    if disabled:
+        monkeypatch.setenv("WEBSCAN_FUSED_LOSS", "0")
+
+    def capture_launch(args, **kwargs):
+        assert args[0] == str(fused if selected else binary)
+        assert (kwargs["env"].get("WEBSCAN_FUSED_LOSS") == "1") == selected
+        raise RuntimeError("launch captured")
+
+    monkeypatch.setattr(brush, "engine_identity", lambda _: {})
+    monkeypatch.setattr(brush.subprocess, "Popen", capture_launch)
+    with pytest.raises(RuntimeError, match="launch captured"):
+        brush.train({}, tmp_path, tmp_path / "out",
+                    {"steps": 500, "max_points": 50000, "resolution": resolution},
+                    lambda *args: None)

@@ -1,9 +1,10 @@
-"""Adapter for the unmodified Apache-2.0 Brush 0.3.0 command-line engine."""
+"""Adapter for the Apache-2.0 Brush 0.3.0 command-line engine."""
 
 from __future__ import annotations
 
 import hashlib
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -279,6 +280,19 @@ def train(scene, work, output, config, progress):
     binary = executable()
     if not binary:
         raise RuntimeError("未安装 Brush；请运行 scripts/install_brush.py。")
+    # A separately installed Metal build supports fused loss for RGB inputs.
+    fused_binary = binary.with_name("brush_app_fused")
+    use_fused = (
+        config["resolution"] == 512
+        and platform.system() == "Darwin"
+        and platform.machine() == "arm64"
+        and not os.environ.get("WEBSCAN_BRUSH")
+        and os.environ.get("WEBSCAN_FUSED_LOSS") != "0"
+        and fused_binary.is_file()
+        and os.access(fused_binary, os.X_OK)
+    )
+    if use_fused:
+        binary = fused_binary
     identity_started = time.monotonic()
     identity = engine_identity(binary)
     identity_seconds = time.monotonic() - identity_started
@@ -324,11 +338,14 @@ def train(scene, work, output, config, progress):
         training_inputs(work / "sfm/undistorted", identity.get("engine_version")) as (dataset, small_images),
         log_path.open("wb") as log,
     ):
+        env = {**os.environ, "RUST_LOG": "info"}
+        if use_fused:
+            env["WEBSCAN_FUSED_LOSS"] = "1"
         process = subprocess.Popen(
             [str(binary), str(dataset), *args],
             stdout=log,
             stderr=subprocess.STDOUT,
-            env={**os.environ, "RUST_LOG": "info"},
+            env=env,
         )
         start = time.monotonic()
         try:
@@ -380,6 +397,7 @@ def train(scene, work, output, config, progress):
     return {
         "backend": "brush",
         **identity,
+        "fused_rgb_engine_selected": use_fused,
         "engine_identity_seconds": round(identity_seconds, 4),
         "short_jpeg_training_copies": small_images,
         "training_seed": TRAINING_SEED,

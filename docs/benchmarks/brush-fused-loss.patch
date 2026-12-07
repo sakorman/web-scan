@@ -1,0 +1,391 @@
+--- a/crates/brush-render-bwd/build.rs
++++ b/crates/brush-render-bwd/build.rs
+@@ -5,6 +5,7 @@
+         &[
+             "src/shaders/rasterize_backwards.wgsl",
+             "src/shaders/project_backwards.wgsl",
++            "src/shaders/photometric.wgsl",
+         ],
+         &["../brush-render/src/shaders/helpers.wgsl"],
+         "src/shaders/mod.rs",
+--- a/crates/brush-render-bwd/src/lib.rs
++++ b/crates/brush-render-bwd/src/lib.rs
+@@ -1,3 +1,4 @@
+ pub mod burn_glue;
++pub mod photometric;
+ mod render_bwd;
+ mod shaders;
+--- /dev/null
++++ b/crates/brush-render-bwd/src/photometric.rs
+@@ -0,0 +1,134 @@
++use crate::shaders::photometric;
++use brush_kernel::{Bindings, CubeCount, create_tensor, create_uniform_buffer, kernel_source_gen};
++use brush_render::{MainBackend, MainBackendBase};
++use burn::{
++    backend::{
++        Autodiff,
++        autodiff::{
++            checkpoint::{base::Checkpointer, strategy::NoCheckpointing},
++            grads::Gradients,
++            ops::{Backward, Ops, OpsKind},
++        },
++        wgpu::WgpuRuntime,
++    },
++    tensor::{DType, Tensor, TensorPrimitive, ops::FloatTensor},
++};
++use burn_cubecl::{cubecl::Runtime, fusion::FusionCubeRuntime, kernel::into_contiguous};
++use burn_fusion::{
++    FusionHandle,
++    client::FusionClient,
++    stream::{Operation, OperationStreams},
++};
++use burn_ir::{CustomOpIr, HandleContainer, OperationIr};
++
++kernel_source_gen!(Photometric { gradient }, photometric);
++type DeviceRuntime = FusionCubeRuntime<WgpuRuntime, u32>;
++type Diff = Autodiff<MainBackend>;
++
++#[derive(Debug)]
++struct PhotometricOp {
++    desc: CustomOpIr,
++    weight: f32,
++}
++
++impl Operation<DeviceRuntime> for PhotometricOp {
++    fn execute(&self, handles: &mut HandleContainer<FusionHandle<DeviceRuntime>>) {
++        let ([prediction, reference], [loss_out, grad_out]) = self.desc.as_fixed();
++        let pred = into_contiguous(handles.get_float_tensor::<MainBackendBase>(prediction));
++        let target = into_contiguous(handles.get_float_tensor::<MainBackendBase>(reference));
++        let [h, w, c] = pred.shape.dims[..] else {
++            unreachable!()
++        };
++        let nx = w.div_ceil(16);
++        let ny = h.div_ceil(16);
++        let client = WgpuRuntime::client(&pred.device);
++        let uniform = create_uniform_buffer::<WgpuRuntime, _>(
++            [w as u32, h as u32, self.weight.to_bits(), 0],
++            &pred.device,
++            &client,
++        );
++        let partials = create_tensor([h, w, c, 4], &pred.device, DType::F32);
++        let gradient = create_tensor([h, w, c], &pred.device, DType::F32);
++        let losses = create_tensor([nx * ny * c], &pred.device, DType::F32);
++        for (backward, output) in [(false, &losses), (true, &gradient)] {
++            // Both shaders guard reads and writes against the true image extent.
++            unsafe {
++                client.execute_unchecked(
++                    Photometric::task(backward),
++                    CubeCount::Static(nx as u32, ny as u32, c as u32),
++                    Bindings::new().with_buffers(vec![
++                        uniform.handle.clone().binding(),
++                        pred.handle.clone().binding(),
++                        target.handle.clone().binding(),
++                        partials.handle.clone().binding(),
++                        output.handle.clone().binding(),
++                    ]),
++                )
++            };
++        }
++        handles.register_float_tensor::<MainBackendBase>(&loss_out.id, losses);
++        handles.register_float_tensor::<MainBackendBase>(&grad_out.id, gradient);
++    }
++}
++
++#[derive(Debug)]
++struct ImageBackward;
++impl Backward<MainBackend, 1> for ImageBackward {
++    type State = Tensor<MainBackend, 3>;
++    fn backward(self, ops: Ops<Self::State, 1>, grads: &mut Gradients, _: &mut Checkpointer) {
++        let upstream = Tensor::<MainBackend, 1>::from_primitive(TensorPrimitive::Float(
++            grads.consume::<MainBackend>(&ops.node),
++        ));
++        if let [Some(parent)] = ops.parents {
++            let gradient = ops.state * upstream.reshape([1, 1, 1]);
++            grads.register::<MainBackend>(parent.id, gradient.into_primitive().tensor());
++        }
++    }
++}
++
++/// Mean RGB L1 minus weighted SSIM. References are fixed training photos.
++pub fn fused_rgb_loss(
++    pred: Tensor<Diff, 3>,
++    target: Tensor<Diff, 3>,
++    weight: f32,
++) -> Tensor<Diff, 1> {
++    let [h, w, c] = pred.dims();
++    assert_eq!(target.dims(), [h, w, 3]);
++    assert_eq!(c, 3);
++    let pred = pred.into_primitive().tensor();
++    let prep = ImageBackward
++        .prepare::<NoCheckpointing>([pred.node.clone()])
++        .compute_bound()
++        .stateful();
++    let pred = pred.into_primitive();
++    let target = target.inner().into_primitive().tensor();
++    let client = pred.client.clone();
++    let losses = client.tensor_uninitialized(vec![w.div_ceil(16) * h.div_ceil(16) * c], DType::F32);
++    let gradient = client.tensor_uninitialized(vec![h, w, c], DType::F32);
++    let mut streams = OperationStreams::default();
++    streams.tensor(&pred);
++    streams.tensor(&target);
++    let desc = CustomOpIr::new(
++        "photometric_gradient",
++        &[pred.into_ir(), target.into_ir()],
++        &[losses.to_ir_out(), gradient.to_ir_out()],
++    );
++    client.register(
++        streams,
++        OperationIr::Custom(desc.clone()),
++        PhotometricOp { desc, weight },
++    );
++    let sum: FloatTensor<MainBackend> =
++        Tensor::<MainBackend, 1>::from_primitive(TensorPrimitive::Float(losses))
++            .sum()
++            .into_primitive()
++            .tensor();
++    let result = match prep {
++        OpsKind::Tracked(p) => p.finish(
++            Tensor::from_primitive(TensorPrimitive::Float(gradient)),
++            sum,
++        ),
++        OpsKind::UnTracked(p) => p.finish(sum),
++    };
++    Tensor::from_primitive(TensorPrimitive::Float(result))
++}
+--- /dev/null
++++ b/crates/brush-render-bwd/src/shaders/photometric.wgsl
+@@ -0,0 +1,96 @@
++// Each workgroup handles one channel of a 16 by 16 output tile.
++const WEIGHTS = array<f32, 11>(0.0010283801, 0.0075987581, 0.0360007721, 0.1093606895, 0.2130055377, 0.2660117249, 0.2130055377, 0.1093606895, 0.0360007721, 0.0075987581, 0.0010283801);
++@group(0) @binding(0) var<storage, read> shape: vec4u; // width, height, weight bits, unused
++@group(0) @binding(1) var<storage, read> prediction: array<f32>;
++@group(0) @binding(2) var<storage, read> reference: array<f32>;
++#ifdef GRADIENT
++@group(0) @binding(3) var<storage, read> partials: array<vec4f>;
++@group(0) @binding(4) var<storage, read_write> gradient: array<f32>;
++#else
++@group(0) @binding(3) var<storage, read_write> partials: array<vec4f>;
++@group(0) @binding(4) var<storage, read_write> tile_losses: array<f32>;
++var<workgroup> loss_terms: array<f32, 256>;
++var<workgroup> vertical_cross: array<f32, 416>;
++#endif
++var<workgroup> vertical: array<vec4f, 416>;
++
++@compute @workgroup_size(16, 16, 1)
++fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u,
++        @builtin(local_invocation_index) lane: u32) {
++    let dims = shape.xy;
++    let origin = group.xy * 16u;
++    let coeff = bitcast<f32>(shape.z);
++    // Vertical pass includes a five-pixel halo on either horizontal side.
++    for (var k = lane; k < 416u; k += 256u) {
++        let x = i32(origin.x + k % 26u) - 5;
++        let y = i32(origin.y + k / 26u);
++        var sum = vec4f(0.0);
++#ifndef GRADIENT
++        var cross_sum = 0.0;
++#endif
++        for (var j = 0u; j < 11u; j++) {
++            let yy = y + i32(j) - 5;
++            if x >= 0 && x < i32(dims.x) && yy >= 0 && yy < i32(dims.y) {
++                let index = (u32(yy) * dims.x + u32(x)) * 3u + group.z;
++#ifdef GRADIENT
++                sum += WEIGHTS[j] * partials[index];
++#else
++                let p = prediction[index];
++                let t = reference[index];
++                sum += WEIGHTS[j] * vec4f(p, t, p*p, t*t);
++                cross_sum += WEIGHTS[j] * p*t;
++#endif
++            }
++        }
++        vertical[k] = sum;
++#ifndef GRADIENT
++        vertical_cross[k] = cross_sum;
++#endif
++    }
++    workgroupBarrier();
++    let xy = origin + local.xy;
++#ifndef GRADIENT
++    loss_terms[lane] = 0.0;
++#endif
++    if all(xy < dims) {
++        var m = vec4f(0.0);
++#ifndef GRADIENT
++        var cross_mean = 0.0;
++#endif
++        for (var j = 0u; j < 11u; j++) {
++            let k = local.y * 26u + local.x + j;
++            m += WEIGHTS[j] * vertical[k];
++#ifndef GRADIENT
++            cross_mean += WEIGHTS[j] * vertical_cross[k];
++#endif
++        }
++        let index = (xy.y * dims.x + xy.x) * 3u + group.z;
++        let p = prediction[index];
++        let t = reference[index];
++        let count = f32(dims.x * dims.y * 3u);
++#ifdef GRADIENT
++        gradient[index] = ((1.0-coeff)*sign(p-t) - coeff*(m.x + 2.0*p*m.y + t*m.z)) / count;
++#else
++        let a = 2.0*m.x*m.y + 0.0001;
++        let b = 2.0*(cross_mean-m.x*m.y) + 0.0009;
++        let c = m.x*m.x + m.y*m.y + 0.0001;
++        let d = (m.z-m.x*m.x) + (m.w-m.y*m.y) + 0.0009;
++        let score = a*b/(c*d);
++        let d_square = -score/d;
++        let d_cross = 2.0*a/(c*d);
++        let d_mean = 2.0*m.y*b/(c*d) - 2.0*m.x*score/c - 2.0*m.x*d_square - m.y*d_cross;
++        partials[index] = vec4f(d_mean, d_square, d_cross, 0.0);
++        loss_terms[lane] = ((1.0-coeff)*abs(p-t) - coeff*score) / count;
++#endif
++    }
++#ifndef GRADIENT
++    for (var stride = 128u; stride > 0u; stride >>= 1u) {
++        workgroupBarrier();
++        if lane < stride { loss_terms[lane] += loss_terms[lane + stride]; }
++    }
++    if lane == 0u {
++        let tiles = (dims + 15u) / 16u;
++        tile_losses[(group.y*tiles.x + group.x)*3u + group.z] = loss_terms[0];
++    }
++#endif
++}
+--- a/crates/brush-train/src/train.rs
++++ b/crates/brush-train/src/train.rs
+@@ -52,6 +52,7 @@
+     optim: Option<OptimizerType>,
+ 
+     ssim: Option<Ssim<DiffBackend>>,
++    fused_rgb: bool,
+ 
+     bounds: BoundingBox,
+ 
+@@ -93,6 +94,7 @@
+             optim: None,
+             refine_record: None,
+             ssim,
++            fused_rgb: std::env::var("WEBSCAN_FUSED_LOSS").as_deref() == Ok("1"),
+             bounds,
+             #[cfg(not(target_family = "wasm"))]
+             lpips: (config.lpips_loss_weight > 0.0).then(|| lpips::load_vgg_lpips(device)),
+@@ -151,29 +153,38 @@
+         let visible: Tensor<_, 1> = Tensor::from_primitive(TensorPrimitive::Float(aux.visible));
+ 
+         let loss = trace_span!("Calculate losses").in_scope(|| {
+-            let l1_rgb = (pred_rgb.clone() - gt_rgb.clone()).abs();
+-
+-            let total_err = if let Some(ssim) = &self.ssim {
+-                let ssim_err = ssim.ssim(pred_rgb.clone(), gt_rgb.clone());
+-                l1_rgb * (1.0 - self.config.ssim_weight) - (ssim_err * self.config.ssim_weight)
++            let loss = if self.fused_rgb && self.ssim.is_some() && !batch.has_alpha() {
++                brush_render_bwd::photometric::fused_rgb_loss(
++                    pred_rgb.clone(),
++                    gt_rgb.clone(),
++                    self.config.ssim_weight,
++                )
+             } else {
+-                l1_rgb
++                let l1_rgb = (pred_rgb.clone() - gt_rgb.clone()).abs();
++
++                let total_err = if let Some(ssim) = &self.ssim {
++                    let ssim_err = ssim.ssim(pred_rgb.clone(), gt_rgb.clone());
++                    l1_rgb * (1.0 - self.config.ssim_weight) - (ssim_err * self.config.ssim_weight)
++                } else {
++                    l1_rgb
++                };
++
++                let total_err = if batch.has_alpha() {
++                    let alpha_input = batch.img_tensor.clone().slice(s![.., .., 3..4]);
++
++                    if batch.alpha_is_mask {
++                        total_err * alpha_input
++                    } else {
++                        let pred_alpha = pred_image.clone().slice(s![.., .., 3..4]);
++                        total_err
++                            + (alpha_input - pred_alpha).abs() * self.config.match_alpha_weight
++                    }
++                } else {
++                    total_err
++                };
++
++                total_err.mean()
+             };
+-
+-            let total_err = if batch.has_alpha() {
+-                let alpha_input = batch.img_tensor.clone().slice(s![.., .., 3..4]);
+-
+-                if batch.alpha_is_mask {
+-                    total_err * alpha_input
+-                } else {
+-                    let pred_alpha = pred_image.clone().slice(s![.., .., 3..4]);
+-                    total_err + (alpha_input - pred_alpha).abs() * self.config.match_alpha_weight
+-                }
+-            } else {
+-                total_err
+-            };
+-
+-            let loss = total_err.mean();
+ 
+             // TODO: Support masked lpips.
+             #[cfg(not(target_family = "wasm"))]
+--- a/crates/brush-train/src/ssim.rs
++++ b/crates/brush-train/src/ssim.rs
+@@ -102,3 +102,57 @@
+         assert!((ssim_val.into_scalar() - 0.078679755).abs() < 1e-7);
+     }
+ }
++
++#[cfg(test)]
++mod fused_tests {
++    use super::Ssim;
++    use brush_render::MainBackend;
++    use brush_render_bwd::photometric::fused_rgb_loss;
++    use burn::{
++        backend::{Autodiff, wgpu::WgpuDevice},
++        tensor::Tensor,
++    };
++
++    #[test]
++    fn fused_matches_values_and_pixel_gradients() {
++        type Diff = Autodiff<MainBackend>;
++        let device = WgpuDevice::DefaultDevice;
++        for (h, w, pattern) in [(13, 17, 0), (12, 20, 1), (33, 31, 2), (1, 1, 0)] {
++            let make = |offset: usize| {
++                let values: Vec<f32> = (0..h * w * 3)
++                    .map(|i| match pattern {
++                        1 => 0.375,
++                        2 => {
++                            if (i / 3 % w + offset) % w < w / 2 {
++                                0.1
++                            } else {
++                                0.9
++                            }
++                        }
++                        _ => ((i * 19 + offset * 7) % 127) as f32 / 127.0,
++                    })
++                    .collect();
++                Tensor::<Diff, 1>::from_floats(values.as_slice(), &device).reshape([h, w, 3])
++            };
++            let pred = make(0).require_grad();
++            let target = make(1);
++            let weight = 0.2;
++            let ref_loss = ((pred.clone() - target.clone()).abs() * (1.0 - weight)
++                - Ssim::new(11, 3, &device).ssim(pred.clone(), target.clone()) * weight)
++                .mean();
++            let candidate = fused_rgb_loss(pred.clone(), target, weight);
++            let compare = |loss: Tensor<Diff, 1>| {
++                let grads = (loss.clone() * 1.7).backward();
++                (loss.into_scalar(), pred.grad(&grads).unwrap())
++            };
++            let (a, ga) = compare(ref_loss);
++            let (b, gb) = compare(candidate);
++            let error = (ga - gb).abs().max().into_scalar();
++            println!(
++                "shape {h}x{w}, pattern {pattern}, loss error {}, gradient error {error}",
++                (a - b).abs()
++            );
++            assert!((a - b).abs() < 2e-5 && error < 2e-5);
++        }
++    }
++}
