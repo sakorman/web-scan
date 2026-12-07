@@ -4,6 +4,10 @@
 
 ## 2026-12-07
 
+### 1024 精细档的融合损失验收
+
+Apple M5 串行完成 12 次 6,000 步实拍训练。融合后 pipes 从 208.19 秒降至 96.32 秒，但留出 PSNR 降低 0.681 dB。office 从 204.95 秒降至 97.07 秒，留出 SSIM 降低 0.00832。两组均超出画质容差，1024 精细档保留原版损失。三组进程峰值 footprint 平均减少 86–187 MiB。新增固定图像梯度核对，19 张留出图的最大相对 L2 误差为 0.0072%。下一步对齐同一浮点模型在首次增点前后的更新。[报告与截图](docs/BRUSH-FUSED-1024.md) · [SprintGS](https://arxiv.org/html/2611.33796v1) · [512 档实现](https://github.com/sakorman/web-scan/commit/30413ef)
+
 ### Metal 融合 RGB 损失
 
 在 Brush 中按图块计算 L1、SSIM 和图像梯度。Apple M5 上以两个种子完成 12 次从头训练，3,000 步含评估导出，pipes、office、desk 的平均耗时分别从 23.37、24.75、36.20 秒降至 10.34、11.40、21.45 秒。三组平均留出画质通过验收，office 平均 PSNR 降低 0.126 dB。安装融合引擎后启用 512 长边档；局部导数需要额外缓冲，下一步测 1024 长边和峰值内存。[实测、构建与截图](docs/BRUSH-FUSED-LOSS.md) · [SprintGS](https://arxiv.org/html/2611.33796v1) · [上一轮实现](https://github.com/sakorman/web-scan/commit/9d52cee)

@@ -36,4 +36,4 @@ cargo build --locked --release --manifest-path .tools/brush-fused-src/Cargo.toml
 install -m 755 .tools/brush-fused-src/target/release/brush_app .tools/brush/brush_app_fused
 ```
 
-Apple Silicon Mac 上，已有官方引擎且安装了上述同目录可执行文件时，Web Scan 的 512 长边任务自动选择融合版。设置 `WEBSCAN_FUSED_LOSS=0` 后启动服务可使用原路径；显式指定 `WEBSCAN_BRUSH` 时优先使用该引擎。直接运行带补丁的 Brush 时，设置 `WEBSCAN_FUSED_LOSS=1` 可启用融合计算。其他分辨率和设备尚待测试，下一步验证 1024 长边的画质与峰值内存。[数据集作者与许可](../THIRD_PARTY_NOTICES.md)
+Apple Silicon Mac 上，已有官方引擎且安装了上述同目录可执行文件时，Web Scan 的 512 长边任务自动选择融合版。设置 `WEBSCAN_FUSED_LOSS=0` 后启动服务可使用原路径；显式指定 `WEBSCAN_BRUSH` 时优先使用该引擎。直接运行带补丁的 Brush 时，设置 `WEBSCAN_FUSED_LOSS=1` 可启用融合计算。1024 精细档的两组 ETH3D 场景在长训练中超出留出画质容差。[1024 档与峰值内存](BRUSH-FUSED-1024.md) · [数据集作者与许可](../THIRD_PARTY_NOTICES.md)

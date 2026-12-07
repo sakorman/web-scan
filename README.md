@@ -176,7 +176,7 @@ npm run build
 
 安装脚本下载 Brush 0.3.0 的官方二进制，并核对 SHA-256。重启服务后，可以选择「本地 GPU · 室内质量」。也可以通过 `WEBSCAN_BRUSH=/绝对路径/brush_app` 使用已有安装。
 
-Apple Silicon Mac 可并列安装融合损失引擎，512 长边 RGB 训练自动使用。M5 三组实拍的训练、评估与导出平均加速 1.69–2.26 倍。[构建步骤、画质与适用范围](docs/BRUSH-FUSED-LOSS.md)
+Apple Silicon Mac 可并列安装融合损失引擎，512 长边 RGB 训练自动使用。M5 三组实拍的训练、评估与导出平均加速 1.69–2.26 倍。1024 精细档的两组 ETH3D 留出画质超出容差，继续使用原版损失。[512 档构建与实测](docs/BRUSH-FUSED-LOSS.md) · [1024 档对照](docs/BRUSH-FUSED-1024.md)
 
 新任务的训练报告记录所用程序的自报版本、文件 SHA-256 和种子。固定种子仍不保证两次模型完全相同，适合核对实验条件时一并查看。[训练器标识与验证](docs/ENGINE-IDENTITY.md)
 
