@@ -1,0 +1,164 @@
+--- a/crates/brush-train/src/train.rs
++++ b/crates/brush-train/src/train.rs
+@@ -44,7 +44,9 @@
+ type DiffBackend = Autodiff<MainBackend>;
+ type OptimizerType = OptimizerAdaptor<AdamScaled, Splats<DiffBackend>, DiffBackend>;
+
++#[derive(Clone)]
+ pub struct SplatTrainer {
++    pub first_split_scales: Option<Tensor<MainBackend, 2>>,
+     config: TrainConfig,
+     sched_mean: ExponentialLrScheduler,
+     sched_scale: ExponentialLrScheduler,
+@@ -89,6 +91,7 @@
+
+         Self {
+             config: config.clone(),
++            first_split_scales: None,
+             sched_mean: lr_mean.init().expect("Mean lr schedule must be valid."),
+             sched_scale: lr_scale.init().expect("Scale lr schedule must be valid."),
+             optim: None,
+@@ -439,7 +442,7 @@
+         }
+
+         let refine_count = add_indices.len();
+-        splats = self.refine_splats(&device, record, splats, add_indices);
++        splats = self.refine_splats(&device, record, splats, add_indices, iter == self.config.refine_every);
+
+         // Update current bounds to 90th percentile of splats.
+         self.bounds = splats.clone().get_bounds(BOUND_PERCENTILE).await;
+@@ -461,6 +464,7 @@
+         mut record: HashMap<ParamId, AdaptorRecord<AdamScaled, DiffBackend>>,
+         mut splats: Splats<DiffBackend>,
+         add_indices: HashSet<i32>,
++        capture_scales: bool,
+     ) -> Splats<DiffBackend> {
+         let refine_count = add_indices.len();
+
+@@ -509,6 +513,12 @@
+                 Tensor::random([refine_count, 3], Distribution::Normal(0.0, 0.5), device)
+                     * cur_log_scale.clone().exp(),
+             );
++
++            if capture_scales {
++                self.first_split_scales = Some(Tensor::cat(
++                    vec![splats.log_scales.val().inner(), cur_log_scale.clone()], 0,
++                ));
++            }
+
+             // Shrink & offset existing splats.
+             splats.means = splats.means.map(|m| {
+--- a/crates/brush-train/src/stats.rs
++++ b/crates/brush-train/src/stats.rs
+@@ -5,6 +5,7 @@
+ };
+ use tracing::trace_span;
+
++#[derive(Clone)]
+ pub(crate) struct RefineRecord<B: Backend> {
+     // Helper tensors for accumulating the viewspace_xy gradients and the number
+     // of observations per gaussian. Used in pruning and densification.
+--- a/crates/brush-train/src/ssim.rs
++++ b/crates/brush-train/src/ssim.rs
+@@ -1,5 +1,6 @@
+ use burn::tensor::{Tensor, backend::Backend, module::conv2d, ops::ConvOptions};
+
++#[derive(Clone)]
+ pub(crate) struct Ssim<B: Backend> {
+     weights_1d_v: Tensor<B, 4>,
+ }
+--- a/crates/brush-process/examples/fused_replay.rs
++++ b/crates/brush-process/examples/fused_replay.rs
+@@ -61,7 +61,7 @@
+             sample.psnr.into_scalar(),
+             sample.ssim.into_scalar()
+         );
+-        if name == "post101" {
++        if name.ends_with("-6000") {
+             let values = sample
+                 .rendered
+                 .into_data_async()
+@@ -71,7 +71,7 @@
+             let img = image::Rgb32FImage::from_raw(w as u32, h as u32, values).unwrap();
+             image::DynamicImage::from(img)
+                 .into_rgb8()
+-                .save(dir.join(format!("{id}.png")))?;
++                .save(dir.join(format!("{name}-{id}.png")))?;
+         }
+     }
+     Ok(())
+@@ -96,8 +96,8 @@
+         );
+         return Ok(());
+     }
+-    let [mode, scene, initial, output] = args.as_slice() else {
+-        anyhow::bail!("expected run scene initial.ply new_output_dir")
++    let [mode, scene, initial, output, seed_arg] = args.as_slice() else {
++        anyhow::bail!("expected run scene initial.ply new_output_dir seed")
+     };
+     ensure!(mode == "run", "expected run");
+     let dir = Path::new(output);
+@@ -136,7 +136,8 @@
+     let initial = model(Path::new(initial), &device).await?;
+     ensure!(initial.sh_degree() == 3, "expected SH3");
+     println!("initial {}", initial.num_splats());
+-    MainBackend::seed(&device, 42);
++    let seed: u64 = seed_arg.parse()?;
++    MainBackend::seed(&device, seed);
+     let mut splats = initial.into_autodiff();
+     let config = TrainConfig {
+         total_steps: 6000,
+@@ -149,25 +150,38 @@
+     for iter in 0..=100 {
+         let batch = &batches[iter as usize % batches.len()];
+         let (updated, _) = trainer.step(iter, batch, splats);
+-        if iter == 0 || iter == 99 || iter == 100 {
+-            save(dir, &format!("pre{}", iter + 1), updated.valid()).await?;
+-        }
+-        if iter == 100 {
+-            score(dir, "pre101", eval, &updated.valid(), &device).await?;
+-        }
++        if iter == 100 { score(dir, "pre101", eval, &updated.valid(), &device).await?; }
+         let (refined, stats) = trainer.refine_if_needed(iter, updated).await;
+         if let Some(s) = stats {
+-            println!(
+-                "refine {} {} {} {}",
+-                iter + 1,
+-                s.num_added,
+-                s.num_pruned,
+-                refined.num_splats()
+-            );
++            println!("split {} {} {}", s.num_added, s.num_pruned, refined.num_splats());
+         }
+         splats = refined;
+     }
+-    save(dir, "post101", splats.valid()).await?;
+-    score(dir, "post101", eval, &splats.valid(), &device).await?;
++    let saved = trainer.first_split_scales.take().ok_or_else(|| anyhow::anyhow!("empty first split"))?;
++    let order = if seed % 2 == 0 { ["default", "scale"] } else { ["scale", "default"] };
++    for name in order {
++        let start = std::time::Instant::now();
++        let mut branch = trainer.clone();
++        let mut state = splats.clone();
++        if name == "scale" {
++            let id = state.log_scales.id;
++            state.log_scales = state.log_scales.map(|_| Tensor::from_inner(saved.clone()).require_grad());
++            ensure!(state.log_scales.id == id, "optimizer parameter id changed");
++        }
++        save(dir, &format!("{name}-101"), state.valid()).await?;
++        score(dir, &format!("{name}-101"), eval, &state.valid(), &device).await?;
++        MainBackend::seed(&device, seed);
++        for iter in 101..config.total_steps {
++            let (updated, _) = branch.step(iter, &batches[iter as usize % batches.len()], state);
++            (state, _) = branch.refine_if_needed(iter, updated).await;
++            let step = iter+1;
++            if [200, 1000, 6000].contains(&step) {
++                score(dir, &format!("{name}-{step}"), eval, &state.valid(), &device).await?;
++                println!("stage {name} {step} {} {:.3}", state.num_splats(), start.elapsed().as_secs_f64());
++            }
++        }
++        save(dir, &format!("{name}-6000"), state.valid()).await?;
++        println!("finished {name} {:.3}", start.elapsed().as_secs_f64());
++    }
+     Ok(())
+ }
