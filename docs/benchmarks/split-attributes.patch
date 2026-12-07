@@ -1,0 +1,82 @@
+--- a/crates/brush-train/src/train.rs
++++ b/crates/brush-train/src/train.rs
+@@ -52,6 +52,7 @@
+     optim: Option<OptimizerType>,
+
+     ssim: Option<Ssim<DiffBackend>>,
++    pub split_attributes: Option<(Tensor<MainBackend, 2>, Tensor<MainBackend, 1>)>,
+     fused_rgb: bool,
+
+     bounds: BoundingBox,
+@@ -94,6 +95,7 @@
+             optim: None,
+             refine_record: None,
+             ssim,
++            split_attributes: None,
+             fused_rgb: std::env::var("WEBSCAN_FUSED_LOSS").as_deref() == Ok("1"),
+             bounds,
+             #[cfg(not(target_family = "wasm"))]
+@@ -510,6 +512,11 @@
+                     * cur_log_scale.clone().exp(),
+             );
+
++            self.split_attributes = Some((
++                Tensor::cat(vec![splats.log_scales.val().inner(), cur_log_scale.clone()], 0),
++                Tensor::cat(vec![splats.raw_opacity.val().inner(), cur_raw_opac.clone()], 0),
++            ));
++
+             // Shrink & offset existing splats.
+             splats.means = splats.means.map(|m| {
+                 let new_means = m
+--- a/crates/brush-process/examples/fused_replay.rs
++++ b/crates/brush-process/examples/fused_replay.rs
+@@ -61,7 +61,7 @@
+             sample.psnr.into_scalar(),
+             sample.ssim.into_scalar()
+         );
+-        if name == "post101" {
++        if name != "pre101" {
+             let values = sample
+                 .rendered
+                 .into_data_async()
+@@ -71,7 +71,7 @@
+             let img = image::Rgb32FImage::from_raw(w as u32, h as u32, values).unwrap();
+             image::DynamicImage::from(img)
+                 .into_rgb8()
+-                .save(dir.join(format!("{id}.png")))?;
++                .save(dir.join(format!("{name}-{id}.png")))?;
+         }
+     }
+     Ok(())
+@@ -167,7 +167,29 @@
+         }
+         splats = refined;
+     }
+-    save(dir, "post101", splats.valid()).await?;
+-    score(dir, "post101", eval, &splats.valid(), &device).await?;
++    let full = splats.valid();
++    let (parent_scales, parent_opacity) = trainer.split_attributes
++        .take().expect("expected a nonempty split");
++    for (name, scale, opacity) in [
++        ("default", false, false), ("scale", true, false),
++        ("opacity", false, true), ("both", true, true),
++    ] {
++        let mut variant = full.clone();
++        if scale { variant.log_scales = variant.log_scales.map(|_| parent_scales.clone()); }
++        if opacity { variant.raw_opacity = variant.raw_opacity.map(|_| parent_opacity.clone()); }
++        save(dir, name, variant.clone()).await?;
++        score(dir, name, eval, &variant, &device).await?;
++
++        // All four continuations restart Adam from an empty state.
++        MainBackend::seed(&device, 42);
++        let mut next = variant.into_autodiff();
++        let mut follow = SplatTrainer::new(&config, &device, next.clone()).await;
++        for iter in 101..200 {
++            (next, _) = follow.step(iter, &batches[iter as usize % batches.len()], next);
++        }
++        let tag = format!("{name}-200");
++        save(dir, &tag, next.valid()).await?;
++        score(dir, &tag, eval, &next.valid(), &device).await?;
++    }
+     Ok(())
+ }
