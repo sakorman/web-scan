@@ -423,8 +423,16 @@ function showPhotos(){
   root.querySelectorAll<HTMLElement>('[data-gallery-photo]').forEach(button=>button.onclick=()=>showPhoto(Number(button.dataset.galleryPhoto)));
 }
 function showPhoto(index:number,returnToReport?:()=>void){
-  if(!selected)return;const frames=selected.frames??[];const f=frames[index];if(!f)return;
-  const root=dialog(`照片 ${index+1} / ${frames.length}`,`<div class="photo-large" tabindex="0" aria-label="照片查看区域"><img draggable="false" src="${thumb(selected,f)}" alt="采集照片 ${index+1}"></div><div class="photo-navigation"><button class="button secondary" id="photo-prev" ${index===0?'disabled':''}>${icon('chevron-left')}上一张</button><button class="text-button" id="photo-size" aria-pressed="false">实际大小</button><button class="text-button" id="photo-grid">${returnToReport?'返回质量报告':'全部照片'}</button><button class="button secondary" id="photo-next" ${index===frames.length-1?'disabled':''}>下一张${icon('chevron-right')}</button></div>`,'photo-dialog',returnToReport);
+  if(!selected)return;
+  const session=selected,frames=session.frames??[];
+  if(!frames[index])return;
+  const root=dialog('照片',`<div class="photo-large" tabindex="0" aria-label="照片查看区域"><img draggable="false" alt=""></div>
+    <div class="photo-navigation">
+      <button class="button secondary" id="photo-prev">${icon('chevron-left')}上一张</button>
+      <button class="text-button" id="photo-size" aria-pressed="false">实际大小</button>
+      <button class="text-button" id="photo-grid">${returnToReport?'返回质量报告':'全部照片'}</button>
+      <button class="button secondary" id="photo-next">下一张${icon('chevron-right')}</button>
+    </div>`,'photo-dialog',returnToReport);
   const pane=root.querySelector<HTMLElement>('.photo-large')!;
   const image=pane.querySelector('img')!;
   const size=root.querySelector<HTMLButtonElement>('#photo-size')!;
@@ -450,7 +458,29 @@ function showPhoto(index:number,returnToReport?:()=>void){
     if(drag?.id===event.pointerId)pane.scrollTo(drag.left+drag.x-event.clientX,drag.top+drag.y-event.clientY);
   };
   pane.onlostpointercapture=()=>{drag=null;};
-  root.querySelector('#photo-prev')!.addEventListener('click',()=>showPhoto(index-1,returnToReport));root.querySelector('#photo-next')!.addEventListener('click',()=>showPhoto(index+1,returnToReport));root.querySelector('#photo-grid')!.addEventListener('click',returnToReport??showPhotos);
+  const title=root.querySelector<HTMLElement>('#dialog-title')!;
+  const previous=root.querySelector<HTMLButtonElement>('#photo-prev')!;
+  const next=root.querySelector<HTMLButtonElement>('#photo-next')!;
+  title.setAttribute('aria-live','polite');
+  function displayPhoto(){
+    title.textContent=`照片 ${index+1} / ${frames.length}`;
+    image.alt=`采集照片 ${index+1}`;
+    image.src=thumb(session,frames[index]);
+    previous.disabled=index===0;
+    next.disabled=index===frames.length-1;
+  }
+  previous.onclick=()=>{
+    index--;
+    displayPhoto();
+    (previous.disabled?next:previous).focus();
+  };
+  next.onclick=()=>{
+    index++;
+    displayPhoto();
+    (next.disabled?previous:next).focus();
+  };
+  root.querySelector('#photo-grid')!.addEventListener('click',returnToReport??showPhotos);
+  displayPhoto();
 }
 function showAdvanced(){
   saveSettings();const draft=settingsDraft();
