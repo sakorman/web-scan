@@ -77,7 +77,11 @@ def ingest_image(store, sid, raw, metadata):
                 if source_pixels > MAX_SOURCE_PIXELS:
                     raise ValueError("原始图片超过 4800 万像素")
                 focal_exif = focal_length_exif(original)
-                image = ImageOps.exif_transpose(original).convert("RGB")
+                image = ImageOps.exif_transpose(original)
+                if original.format == "PNG" and image.mode in ("I;16", "I"):
+                    # Map unsigned 16-bit grayscale to the nearest JPEG level.
+                    image = image.convert("I").point(lambda value: (value + 128) / 257)
+                image = image.convert("RGB")
                 normalized_from = image.size
                 image.thumbnail(
                     (NORMALIZED_IMAGE_MAX_DIMENSION, NORMALIZED_IMAGE_MAX_DIMENSION),

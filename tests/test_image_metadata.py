@@ -38,6 +38,31 @@ def jpeg_size(size, focal=35):
     return result.getvalue()
 
 
+def test_upload_16bit_grayscale_png_preserves_bands_and_distinct_views(tmp_path):
+    levels = np.array([32, 80, 144, 224], dtype=np.uint8)
+    bands = np.tile(np.repeat(levels, 128), (512, 1))
+    with TestClient(create_app(tmp_path, run_worker=False)) as client:
+        sid = client.post("/api/sessions", json={}).json()["id"]
+        frames = f"/api/sessions/{sid}/frames"
+        ids = []
+        for pixels, expected in [(bands, levels), (bands[:, ::-1], levels[::-1])]:
+            raw = io.BytesIO()
+            Image.fromarray(pixels.astype(np.uint16) * 257).save(raw, "PNG")
+            response = client.post(frames, files={"file": ("gray16.png", raw.getvalue())})
+            assert response.status_code == 200
+            frame = response.json()
+            assert not frame["duplicate"]
+            ids.append(frame["id"])
+            saved = client.get(f"{frames}/{frame['id']}")
+            with Image.open(io.BytesIO(saved.content)) as image:
+                assert [image.getpixel((x, 256))[0] for x in (64, 192, 320, 448)] == expected.tolist()
+        assert ids[0] != ids[1]
+        raw = io.BytesIO()
+        Image.fromarray(bands).save(raw, "PNG")
+        control = client.post(frames, files={"file": ("gray8.png", raw.getvalue())}).json()
+        assert control["duplicate"] and control["id"] == ids[0]
+
+
 def test_upload_preserves_focal_prior_without_other_exif_or_pixel_changes(tmp_path):
     raw = jpeg(35, orientation=6)
     with Image.open(io.BytesIO(raw)) as source:
