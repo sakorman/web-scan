@@ -4,6 +4,10 @@
 
 ## 2026-12-08
 
+### 定位桌面序列误差最大的机位
+
+13 个留出机位中，末帧在两种分裂方案、两个种子的第 1,000 和 6,000 步均排末位，最终平均 19.50 dB，较早的 COLMAP 位姿对照也在该帧得分最低。复用既有重建，无新增训练。单序列的共见轨迹数与最终 PSNR 秩相关为 0.47，保留逐机位诊断，下一步验证末帧以后的补拍覆盖。[逐图结果和方法](docs/DENSE-FIRST-SCALE.md#逐机位误差和训练视角覆盖) · [CoMapGS](https://youngkyoonjang.github.io/projects/comapgs/) · [对应重建](https://github.com/sakorman/web-scan/commit/10e9817)
+
 ### 在 13 个留出机位验证首次分裂尺度
 
 TUM desk 两次 6,000 步回放在分裂后继承 Adam。保留父高斯尺度使第 1,000 步平均 PSNR 提高 0.179、0.147 dB，最终差值为 +0.046、−0.013 dB，两次均只有 6/13 个机位提高。每次双分支实验约 4.3 分钟，覆盖一段室内序列，放弃统一保留原尺度。下一步检查后续增密的逐机位误差。[分数、成本与截图](docs/DENSE-FIRST-SCALE.md) · [增密研究](https://arxiv.org/abs/2404.06109) · [上次尺度实验](https://github.com/sakorman/web-scan/commit/9f37d45)
