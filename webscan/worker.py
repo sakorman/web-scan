@@ -127,11 +127,7 @@ def run(root: Path, jid: str):
             report = train_scene(
                 scene,
                 artifacts,
-                **{
-                    k: v
-                    for k, v in config.items()
-                    if k not in ("camera_mode", "evaluation_mode")
-                },
+                **{k: v for k, v in config.items() if k != "camera_mode"},
                 progress=lambda step, total, loss: progress(
                     "train",
                     0.42 + 0.5 * step / total,

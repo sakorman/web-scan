@@ -99,6 +99,43 @@ def test_active_job_rejects_changed_config(client, running):
     assert retry.json()["id"] != jid and retry.json()["config"]["steps"] == 240
 
 
+def test_cpu_holdout_uses_reserved_photos_only_for_scoring(client):
+    from webscan.worker import run
+
+    session = client.post("/api/fixtures").json()
+    sid = session["id"]
+    store = client.app.state.store
+
+    def reconstruct(mode):
+        response = client.post("/api/jobs", json={
+            "session_id": sid, "backend": "reference", "steps": 10,
+            "resolution": 32, "max_points": 32, "evaluation_mode": mode,
+        })
+        assert response.status_code == 201
+        jid = response.json()["id"]
+        run(store.root, jid)
+        job = client.get(f"/api/jobs/{jid}").json()
+        assert job["status"] == "succeeded"
+        return job["report"], (store.job_dir(jid) / "artifacts" / "gaussians.ply").read_bytes()
+
+    names = sorted(f["id"] + ".jpg" for f in session["frames"])
+    all_views, _ = reconstruct("all")
+    assert set(all_views["training_images"]) == set(names)
+    assert all_views["evaluation_views"] == 0 and all_views["evaluation"] is None
+
+    before, model = reconstruct("holdout")
+    assert before["evaluation_mode"] == "holdout"
+    assert before["training_views"] == 8 and before["evaluation_views"] == 2
+    assert set(before["training_images"]) == set(names) - set(names[::8])
+    assert sorted(row["name"] for row in before["holdout_scores"]) == names[::8]
+    for name in names[::8]:
+        Image.new("RGB", (128, 128), "white").save(store.session_dir(sid) / "images" / name)
+    after, same_model = reconstruct("holdout")
+    assert same_model == model
+    assert after["evaluation"]["psnr"] < before["evaluation"]["psnr"]
+    assert after["evaluation"]["ssim"] < before["evaluation"]["ssim"]
+
+
 def test_resource_guards(client):
     assert client.get("/api/jobs/invalid").status_code == 404
     assert (

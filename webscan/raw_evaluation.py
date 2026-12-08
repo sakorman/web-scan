@@ -112,7 +112,7 @@ def warp_render_to_raw(
     return bilinear_sample(render, render_x, render_y)
 
 
-def masked_metrics(render, reference, mask):
+def masked_metrics(render, reference, mask, *, window_size=11):
     """Compute PSNR and SSIM only where both camera-model warps are valid."""
     render = np.asarray(render, dtype=np.float64)
     reference = np.asarray(reference, dtype=np.float64)
@@ -121,13 +121,15 @@ def masked_metrics(render, reference, mask):
         raise ValueError("渲染与参考图必须是同尺寸 RGB 图")
     if mask.shape != render.shape[:2]:
         raise ValueError("有效像素掩码尺寸不匹配")
-    if min(render.shape[:2]) < 11:
-        raise ValueError("共同评分图每边至少需要 11 像素")
+    if window_size < 1 or window_size % 2 == 0:
+        raise ValueError("SSIM 窗口边长必须为正奇数")
+    if min(render.shape[:2]) < window_size:
+        raise ValueError(f"共同评分图每边至少需要 {window_size} 像素")
     valid_pixels = int(mask.sum())
-    if valid_pixels < 11 * 11:
+    if valid_pixels < window_size**2:
         raise ValueError("共同有效区域不足以计算 SSIM")
     mse = float(np.mean((render[mask] - reference[mask]) ** 2))
-    axis = np.arange(11, dtype=np.float64) - 5
+    axis = np.arange(window_size, dtype=np.float64) - window_size // 2
     kernel = np.exp(-(axis**2) / (2 * 1.5**2))
     kernel /= kernel.sum()
 
@@ -149,14 +151,14 @@ def masked_metrics(render, reference, mask):
         / ((mean_x * mean_x + mean_y * mean_y + 0.01**2) * (variance_x + variance_y + 0.03**2))
     ).mean(axis=2)
     complete_windows = np.apply_along_axis(
-        lambda row: np.convolve(row, np.ones(11), mode="valid"), 1, mask.astype(np.int16)
+        lambda row: np.convolve(row, np.ones(window_size), mode="valid"), 1, mask.astype(np.int16)
     )
     complete_windows = np.apply_along_axis(
-        lambda column: np.convolve(column, np.ones(11), mode="valid"), 0, complete_windows
-    ) == 121
+        lambda column: np.convolve(column, np.ones(window_size), mode="valid"), 0, complete_windows
+    ) == window_size**2
     valid_windows = int(complete_windows.sum())
     if valid_windows == 0:
-        raise ValueError("共同有效区域没有完整的 11×11 SSIM 窗口")
+        raise ValueError(f"共同有效区域没有完整的 {window_size}×{window_size} SSIM 窗口")
     return {
         "psnr": float(-10 * math.log10(max(mse, 1e-12))),
         "ssim": float(ssim[complete_windows].mean()),

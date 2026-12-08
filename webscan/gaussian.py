@@ -181,7 +181,8 @@ def export_gaussians(path: Path, means, scales, quats, opacities, colors):
     (path / "preview.splat").write_bytes(splat.tobytes())
 
 
-def train_scene(scene, output, *, steps, max_points, resolution, backend, progress):
+def train_scene(scene, output, *, steps, max_points, resolution, backend, progress,
+                evaluation_mode="all"):
     torch.set_num_threads(4)
     torch.manual_seed(7)
     device = torch.device("cuda" if backend == "cuda" else "cpu")
@@ -213,9 +214,10 @@ def train_scene(scene, output, *, steps, max_points, resolution, backend, progre
         ]
     )
     from PIL import Image
+    from .evaluation import expected_views
+    from .raw_evaluation import masked_metrics
 
-    views = []
-    for item in scene["views"]:
+    def load_view(item):
         img = Image.open(item["image"]).convert("RGB")
         factor = resolution / max(img.size)
         w, h = max(8, round(img.width * factor)), max(8, round(img.height * factor))
@@ -230,15 +232,14 @@ def train_scene(scene, output, *, steps, max_points, resolution, backend, progre
             .to(device)
             / 255
         )
-        views.append(
-            (
-                target,
-                torch.tensor(item["view"], dtype=torch.float32, device=device),
-                torch.tensor(K, device=device),
-                w,
-                h,
-            )
-        )
+        view = torch.tensor(item["view"], dtype=torch.float32, device=device)
+        return target, view, torch.tensor(K, device=device), w, h
+
+    held_out = set(expected_views(scene["views"])[::8]) if evaluation_mode == "holdout" else set()
+    training = [item for item in scene["views"] if Path(item["image"]) not in held_out]
+    if not training:
+        raise ValueError("留出评估至少需要两个已定位视角")
+    views = [load_view(item) for item in training]
     losses = []
     start_error = None
     with torch.no_grad():
@@ -276,7 +277,29 @@ def train_scene(scene, output, *, steps, max_points, resolution, backend, progre
         export_gaussians(
             output, means, scales.exp(), quat, opacity.sigmoid(), color.sigmoid()
         )
+        scores = []
+        for item in scene["views"]:
+            path = Path(item["image"])
+            if path not in held_out:
+                continue
+            target, view, K, w, h = load_view(item)
+            image = renderer(means, scales, quat, opacity, color, view, K, w, h)
+            window = min(11, w, h)
+            if window % 2 == 0:
+                window -= 1
+            metrics = masked_metrics(
+                image.mul(255).round().div(255).cpu().numpy(), target.cpu().numpy(),
+                np.ones((h, w), dtype=bool), window_size=window,
+            )
+            scores.append({"name": path.name, "width": w, "height": h, "ssim_window": window,
+                           "psnr": metrics["psnr"], "ssim": metrics["ssim"]})
     return {
+        "evaluation_mode": evaluation_mode,
+        "training_images": [Path(item["image"]).name for item in training],
+        "evaluation_views": len(scores),
+        "holdout_scores": scores,
+        "evaluation": {k: sum(s[k] for s in scores) / len(scores) for k in ("psnr", "ssim")}
+        if scores else None,
         "gaussians": len(xyz),
         "steps": steps,
         "training_views": len(views),
