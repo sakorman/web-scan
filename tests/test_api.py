@@ -75,6 +75,30 @@ def test_job_idempotency_cancel_and_no_premature_artifacts(client):
     assert create()["id"] != jid
 
 
+@pytest.mark.parametrize("running", [False, True])
+def test_active_job_rejects_changed_config(client, running):
+    sid = prepared(client)
+    request = {"session_id": sid, "steps": 120, "max_points": 192}
+    original = client.post("/api/jobs", json=request)
+    assert original.status_code == 201
+    jid = original.json()["id"]
+    if running:
+        assert client.app.state.store.claim_next_job() == jid
+
+    duplicate = client.post("/api/jobs", json={**request, "resolution": 96})
+    assert duplicate.status_code == 201 and duplicate.json()["id"] == jid
+    changed = {**request, "steps": 240}
+    conflict = client.post("/api/jobs", json=changed)
+    assert conflict.status_code == 409
+    jobs = client.get(f"/api/sessions/{sid}").json()["jobs"]
+    assert [(j["id"], j["config"]["steps"]) for j in jobs] == [(jid, 120)]
+
+    assert client.post(f"/api/jobs/{jid}/cancel").status_code == 200
+    retry = client.post("/api/jobs", json=changed)
+    assert retry.status_code == 201
+    assert retry.json()["id"] != jid and retry.json()["config"]["steps"] == 240
+
+
 def test_resource_guards(client):
     assert client.get("/api/jobs/invalid").status_code == 404
     assert (

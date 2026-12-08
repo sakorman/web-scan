@@ -4,6 +4,10 @@
 
 ## 2026-12-08
 
+### 同一采集提交不同任务参数时提示冲突
+
+校准示例的 120 步任务排队时，再提交 240 步曾返回原任务并提示创建成功。现在相同配置可重复提交，参数不同返回 HTTP 409；取消后可创建 240 步任务。已覆盖排队、运行及并发重复提交。[问题与复测方法](https://github.com/sakorman/web-scan/issues/17)
+
 ### 定位桌面序列误差最大的机位
 
 13 个留出机位中，末帧在两种分裂方案、两个种子的第 1,000 和 6,000 步均排末位，最终平均 19.50 dB，较早的 COLMAP 位姿对照也在该帧得分最低。复用既有重建，无新增训练。单序列的共见轨迹数与最终 PSNR 秩相关为 0.47，保留逐机位诊断，下一步验证末帧以后的补拍覆盖。[逐图结果和方法](docs/DENSE-FIRST-SCALE.md#逐机位误差和训练视角覆盖) · [CoMapGS](https://youngkyoonjang.github.io/projects/comapgs/) · [对应重建](https://github.com/sakorman/web-scan/commit/10e9817)

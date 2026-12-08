@@ -538,7 +538,18 @@ def create_app(
                 (body.session_id,),
             ).fetchone()
             if existing:
-                return store.decode_job(existing)
+                active = store.decode_job(existing)
+                # Jobs created before the mode options use the worker defaults.
+                active_config = {
+                    "camera_mode": "auto",
+                    "evaluation_mode": "holdout",
+                    **active["config"],
+                }
+                if active_config != config:
+                    raise HTTPException(
+                        409, "此采集已有排队或运行中的任务，本次参数未提交。请等待任务结束或取消后重试。"
+                    )
+                return active
             jid = uid()
             now = time.time()
             db.execute(
