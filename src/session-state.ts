@@ -59,3 +59,8 @@ export function reportPhotoIndex(
   return frames.findIndex((frame, index) =>
     name === `${String(index).padStart(4, '0')}-${frame.id}.jpg`);
 }
+
+export function jobForLink<T extends {id: string}>(jobs: readonly T[], requested: string | null): T | null {
+  if (requested === null) return jobs[0] ?? null;
+  return jobs.find(job => job.id === requested) ?? null;
+}

@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, matchesJobTarget, reportPhotoIndex, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -128,7 +128,20 @@ function libraryView(ready:number){
   </main>`;
 }
 function card(s:Session){return `<button class="project-card" data-session="${s.id}"><div class="card-image">${s.job?.status==='succeeded'?`<img src="/api/jobs/${s.job.id}/artifacts/thumbnail.jpg" alt="${esc(s.name)}${s.job?.report?.thumbnail_source==='input_photo'?'采集封面':'重建预览'}">${s.job?.report?.thumbnail_source==='input_photo'?'<span class="cover-label">采集封面</span>':''}`:`<span class="card-empty-icon">${icon(s.kind==='fixture'?'aperture':'scan')}</span>`}${badge(s.job)}</div><div class="card-caption"><strong>${esc(s.name)}</strong><div><span>${s.frame_count??0} 张照片</span><span>${date(s.created)}</span></div>${resultMetadata(s.job)}</div></button>`;}
+function historyButton(session:Session){
+  return session.jobs?.some(item=>item.status==='succeeded')
+    ? '<button class="button secondary" id="history">查看历史结果</button>'
+    : '';
+}
 function projectView(){
+  if(!job && new URLSearchParams(location.search).has('j')){
+    return `<main class="capture-detail">
+      <div class="capture-title"><button class="back-project" id="capture-back" aria-label="返回项目列表">${icon('arrow-left')}</button><h1>${esc(selected!.name)}</h1></div>
+      <section class="capture-callout"><h2>此重建版本不可用</h2>
+        ${historyButton(selected!) || '<p>该项目暂无可用的历史结果。</p>'}
+      </section>
+    </main>`;
+  }
   if(isCaptureDetail())return captureDetail();
   const s=selected!,frames=s.frames??[],running=active(job),report=job?.report;
   return `<main class="project-view"><div class="viewport-area"><div class="viewport-heading"><div>${icon(job?.status==='succeeded'?'box':cameraStream?'camera':'scan')}<span>${job?.status==='succeeded'?'模型预览':cameraStream?'拍摄预览':'采集工作区'}</span></div><div><button class="tool-button" id="photos">${icon('images')}<span>照片</span><b>${frames.length}</b></button>${job?.status==='succeeded'?`<button class="tool-button" id="history">历史结果</button><button class="tool-button download-trigger" id="viewport-downloads">${icon('download')}<span>下载模型</span></button>`:''}<button class="icon-button" id="view-help" aria-label="查看操作说明">${icon('circle-help')}</button></div></div>
@@ -149,7 +162,7 @@ function captureDetail(){
     <div class="capture-summary"><div class="capture-total"><strong>${frames.length}</strong><span>张</span><small>${missing?`还需 ${missing} 张`:'照片已就绪'}</small></div><div class="capture-main-action">${running?`<span class="capture-task-label">${label(job)} ${Math.round(job!.progress*100)}%</span><button class="button secondary" id="cancel">${icon('square')}取消任务</button>`:`<button class="button primary" id="reconstruct" ${busy||capturing||missing>0?'disabled':''}>${icon('layers')}完成并重建</button>`}</div></div>
     ${cameraStream?`<div class="capture-live">${stageView()}</div>`:running?`<section class="capture-running"><div class="running-heading">${icon('aperture')}正在生成三维场景</div><div class="progress-track"><span style="width:${job!.progress*100}%"></span></div><p>${esc(job!.message)}</p><button class="text-button" id="log">查看任务日志</button></section>`:`<section class="capture-callout"><p>围绕场景缓慢移动，保持相邻画面重叠。房间的天花板和地面也记得补拍。</p><div class="capture-entry-actions"><button class="button primary" id="camera" ${busy||s.status!=='capturing'?'disabled':''}>${icon('video')}相机采集</button><button class="button secondary" id="upload" ${busy||s.status!=='capturing'?'disabled':''}>${icon('images')}导入照片 / 视频</button>${s.status==='ready'?'<button class="text-button" id="capture-settings-ready">调整重建设置</button>':''}</div>${job?.status==='failed'?`<p class="capture-error">${esc(job.message)}</p><button class="text-button" id="log">查看任务日志</button>`:''}<div class="capture-import-progress" role="status">${busy?'正在处理文件，请稍候…':''}</div></section>`}
     ${frames.length&&!cameraStream?`<section class="capture-preview"><div><span>已采集 ${frames.length} 张</span><button class="text-button" id="photos">查看全部照片${icon('chevron-right')}</button></div><div class="capture-preview-grid">${frames.slice(0,6).map((f,i)=>`<button data-photo="${i}" aria-label="查看照片 ${i+1}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}"><small>${i+1}</small></button>`).join('')}</div></section>`:''}
-    <div class="capture-footer"><button class="delete-project" id="delete-project" ${busy||capturing||running?'disabled':''}>${icon('trash-2')}删除项目</button></div>
+    <div class="capture-footer">${job?.status==='cancelled'?badge(job):''}${historyButton(s)}<button class="delete-project" id="delete-project" ${busy||capturing||running?'disabled':''}>${icon('trash-2')}删除项目</button></div>
   </main>`;
 }
 function showCaptureSettings(){
@@ -239,11 +252,23 @@ async function openSession(id:string,updateUrl=true){
   if(busy||takingFrame)return;
   closeDialog();stopCamera();toggleRail(false);toggleInspector(false);
   const request=++navigationRequest;
-  try{const next:Session=await api(`/sessions/${id}`);if(request!==navigationRequest)return;selected=next;const requested=!updateUrl?new URLSearchParams(location.search).get('j'):null;job=next.jobs?.find(j=>j.id===requested)??next.jobs?.[0]??null;if(updateUrl)setProjectUrl(id);render();}
-  catch(error){toast((error as Error).message,true);}
+  try{
+    const next:Session=await api(`/sessions/${id}`);
+    if(request!==navigationRequest)return;
+    selected=next;
+    if(updateUrl)setProjectUrl(id);
+    job=jobForLink(next.jobs??[],new URLSearchParams(location.search).get('j'));
+    render();
+  }catch(error){toast((error as Error).message,true);}
 }
 async function reloadSelected(){
-  if(selected){const sid=selected.id;const next:Session=await api(`/sessions/${sid}`);if(selected?.id!==sid)return;selected=next;job=next.jobs?.[0]??null;}
+  if(selected){
+    const sid=selected.id;
+    const next:Session=await api(`/sessions/${sid}`);
+    if(selected?.id!==sid)return;
+    selected=next;
+    job=jobForLink(next.jobs??[],new URLSearchParams(location.search).get('j'));
+  }
   await refreshList();render();
 }
 function goLibrary(updateUrl=true){
@@ -264,7 +289,7 @@ async function reconstruct(){
   if(!selected)return;
   if(takingFrame){toast('最后一张照片正在上传，请稍候');return;}
   saveSettings();const sid=selected.id,config=settingsDraft();
-  await action(async()=>{await flushPending(sid);await api(`/sessions/${sid}/finalize`,{method:'POST'});job=await api('/jobs',{method:'POST',body:JSON.stringify({session_id:sid,...config,resolution:config.resolution??(config.backend==='brush'?512:96)})});selected=await api(`/sessions/${sid}`);await refreshList();});
+  await action(async()=>{await flushPending(sid);await api(`/sessions/${sid}/finalize`,{method:'POST'});job=await api('/jobs',{method:'POST',body:JSON.stringify({session_id:sid,...config,resolution:config.resolution??(config.backend==='brush'?512:96)})});setProjectUrl(sid,job!.id);selected=await api(`/sessions/${sid}`);await refreshList();});
 }
 
 function closeDialog(){const root=document.getElementById('dialog-root');root?.querySelector('dialog')?.close();root?.replaceChildren();}

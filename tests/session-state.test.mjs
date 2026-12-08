@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, matchesJobTarget, reportPhotoIndex, sampleVideoTimes } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -59,4 +59,13 @@ test('report photo links require the frozen photo name or a posed import name', 
   assert.equal(reportPhotoIndex('window.jpg',frames,true),1);
   assert.equal(reportPhotoIndex('window.jpg',frames,false),-1);
   assert.equal(reportPhotoIndex('0000-left.jpg',frames,true),0);
+});
+
+test('only project links without a version default to the latest job', () => {
+  const jobs = [{id: 'latest'}, {id: 'older'}];
+  assert.equal(jobForLink(jobs, null), jobs[0]);
+  assert.equal(jobForLink(jobs, 'older'), jobs[1]);
+  assert.equal(jobForLink(jobs, 'missing'), null);
+  assert.equal(jobForLink(jobs, ''), null);
+  assert.equal(jobForLink([], null), null);
 });
