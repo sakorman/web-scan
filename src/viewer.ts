@@ -4,7 +4,7 @@ import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { RenderScheduler } from './render-scheduler';
 import { applyPhotoPose, applyPhotoProjection, fitPhoto, type PhotoView } from './camera';
 
-export async function mountViewer(container:HTMLElement,url:string,startWalk=false):Promise<()=>void>{
+export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:(()=>void)|null)=>void):Promise<()=>void>{
   const renderer=new THREE.WebGLRenderer({antialias:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.setClearColor(0x0b111c,1);
@@ -84,6 +84,11 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
     toolbar.querySelector<HTMLButtonElement>('[data-mode="photo"]')!.disabled=!calibrated;
     ready=true;
     change(calibrated?'photo':startWalk&&views.length?'walk':'orbit');
+    onComparisonReady?.(calibrated ? () => {
+      change('photo');
+      compare.click();
+      compare.focus();
+    } : null);
     status.remove();
     frames.invalidate();
     return cleanup;
