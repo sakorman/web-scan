@@ -289,7 +289,14 @@ async function reconstruct(){
   if(!selected)return;
   if(takingFrame){toast('最后一张照片正在上传，请稍候');return;}
   saveSettings();const sid=selected.id,config=settingsDraft();
-  await action(async()=>{await flushPending(sid);await api(`/sessions/${sid}/finalize`,{method:'POST'});job=await api('/jobs',{method:'POST',body:JSON.stringify({session_id:sid,...config,resolution:config.resolution??(config.backend==='brush'?512:96)})});setProjectUrl(sid,job!.id);selected=await api(`/sessions/${sid}`);await refreshList();});
+  await action(async()=>{
+    await flushPending(sid);
+    await api(`/sessions/${sid}/finalize?camera_mode=${config.camera_mode??'auto'}`,{method:'POST'});
+    job=await api('/jobs',{method:'POST',body:JSON.stringify({session_id:sid,...config,resolution:config.resolution??(config.backend==='brush'?512:96)})});
+    setProjectUrl(sid,job!.id);
+    selected=await api(`/sessions/${sid}`);
+    await refreshList();
+  });
 }
 
 function closeDialog(){const root=document.getElementById('dialog-root');root?.querySelector('dialog')?.close();root?.replaceChildren();}

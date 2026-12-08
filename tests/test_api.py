@@ -14,9 +14,9 @@ def client(tmp_path):
         yield client
 
 
-def photo(color):
+def photo(color, size=(64, 48)):
     out = io.BytesIO()
-    Image.new("RGB", (64, 48), color).save(out, "JPEG")
+    Image.new("RGB", size, color).save(out, "JPEG")
     return out.getvalue()
 
 
@@ -42,6 +42,29 @@ def test_duplicate_upload_and_frozen_input(client):
         == 409
     )
     assert client.post(f"/api/sessions/{sid}/finalize").status_code == 200
+
+
+def test_mixed_dimensions_allow_recovery_before_first_reconstruction(client):
+    sid = client.post("/api/sessions", json={}).json()["id"]
+    url = f"/api/sessions/{sid}"
+
+    def upload(index, size):
+        image = photo((index * 15, 90, 50), size)
+        return client.post(f"{url}/frames", files={"file": ("photo.jpg", image, "image/jpeg")})
+
+    for index in range(12):
+        assert upload(index, (480, 640) if index == 11 else (640, 480)).status_code == 200
+    rejected = client.post(f"{url}/finalize", params={"camera_mode": "shared"})
+    assert rejected.status_code == 422 and "自动模式" in rejected.json()["detail"]
+    assert client.get(url).json()["status"] == "capturing"
+    assert not (client.app.state.store.session_dir(sid) / "manifest.json").exists()
+    assert upload(12, (640, 480)).status_code == 200
+    assert client.post(f"{url}/finalize", params={"camera_mode": "auto"}).status_code == 200
+    assert len(client.get(url).json()["frames"]) == 13
+    job = {"session_id": sid, "backend": "reference"}
+    assert client.post("/api/jobs", json={**job, "camera_mode": "shared"}).status_code == 422
+    accepted = client.post("/api/jobs", json={**job, "camera_mode": "auto"})
+    assert accepted.status_code == 201 and accepted.json()["status"] == "queued"
 
 
 def test_duplicate_and_invalid_images(client):

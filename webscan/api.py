@@ -58,6 +58,14 @@ class JobInput(BaseModel):
     evaluation_mode: Literal["holdout", "all"] = "holdout"
 
 
+def validate_camera_mode(kind, camera_mode, frames):
+    if kind == "photos" and camera_mode == "shared":
+        if len({(frame["width"], frame["height"]) for frame in frames}) > 1:
+            raise HTTPException(
+                422, "同镜头模式要求所有照片尺寸一致；混合照片请使用自动模式"
+            )
+
+
 def valid_id(value):
     if not re.fullmatch("[a-f0-9]{32}", value):
         raise HTTPException(404, "资源不存在")
@@ -351,7 +359,7 @@ def create_app(
         )
 
     @app.post("/api/sessions/{sid}/finalize")
-    def finalize(sid: str):
+    def finalize(sid: str, camera_mode: Literal["auto", "shared"] = "auto"):
         valid_id(sid)
         with store.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -371,6 +379,7 @@ def create_app(
                     422,
                     f"至少需要 {minimum} 张不同的照片，还需 {minimum - len(frames)} 张",
                 )
+            validate_camera_mode(row["kind"], camera_mode, frames)
             snapshot = store.session_dir(sid) / "manifest.json"
             snapshot.write_text(
                 json.dumps({"id": sid, "frames": frames}, ensure_ascii=False, indent=2)
@@ -521,14 +530,7 @@ def create_app(
                     422, "CUDA 模式需要 NVIDIA GPU 和 gsplat，当前不可用"
                 )
         session = store.session(body.session_id)
-        if (
-            session["kind"] == "photos"
-            and body.camera_mode == "shared"
-            and len({(f["width"], f["height"]) for f in session["frames"]}) > 1
-        ):
-            raise HTTPException(
-                422, "同镜头模式要求所有照片尺寸一致；混合照片请使用自动模式"
-            )
+        validate_camera_mode(session["kind"], body.camera_mode, session["frames"])
         config = body.model_dump(exclude={"session_id"})
         with store.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
