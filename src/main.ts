@@ -84,7 +84,7 @@ function render(){
       <button class="brand" id="brand" aria-label="返回项目列表">${icon('scan')}<span>Web Scan</span></button>
       <button class="icon-button mobile-only" id="menu" aria-label="打开项目列表">${icon('menu')}</button>
       <div class="topbar-title"><span class="title-prefix">${selected?'项目':'本地工作台'}</span>${selected?`<h1>${isCaptureDetail()?'工作台':esc(selected.name)}</h1>${isCaptureDetail()?'':badge(job)}`:'<h1>我的采集</h1>'}</div>
-      <div class="topbar-actions"><span class="connection"><span class="status-dot"></span>${health?'本地已连接':'连接中'}</span><button class="icon-button" id="help" aria-label="拍摄指南">${icon('circle-help')}</button>${selected?`<button class="icon-button inspector-toggle" id="inspector-toggle" aria-label="打开重建设置">${icon('settings-2')}<span>重建</span></button>`:''}</div>
+      <div class="topbar-actions"><span class="connection"><span class="status-dot"></span>${health===null?'连接中':health===undefined?'服务状态未知':health.worker_running===false?'重建进程未运行':'本地已连接'}</span><button class="icon-button" id="help" aria-label="拍摄指南">${icon('circle-help')}</button>${selected?`<button class="icon-button inspector-toggle" id="inspector-toggle" aria-label="打开重建设置">${icon('settings-2')}<span>重建</span></button>`:''}</div>
     </header>
     <aside class="project-rail" aria-label="项目导航">
       <div class="rail-heading"><button id="library" class="rail-all ${selected?'':'active'}">${icon('layers')}全部项目 <span>${sessions.length}</span></button><button class="icon-button rail-close" id="rail-close" aria-label="关闭项目列表">${icon('x')}</button></div>
@@ -135,7 +135,7 @@ function libraryView(ready:number){
   const visible=sessions.slice(page*6,page*6+6);
   return `<main class="library-view"><div class="library-toolbar"><div><h2>项目</h2><p>${sessions.length} 个采集，${ready} 个模型已完成</p></div><button class="button secondary" id="sample-entry">${icon('aperture')}打开示例</button></div>
     ${visible.length?`<div class="project-grid">${visible.map(card).join('')}</div>`:`<div class="library-empty"><div class="empty-mark">${icon('scan')}</div><h2>从一组照片开始</h2><p>导入同一个物体或房间的多视角照片，<br>在这里重建、查看和导出模型。</p><button class="button primary" id="empty-new">${icon('plus')}新建采集</button><button class="text-button" id="empty-sample">先试试示例项目</button></div>`}
-    <div class="pagination"><span>照片、模型和任务都保留在本地</span><div><button class="icon-button" id="previous-page" aria-label="上一页" ${page===0?'disabled':''}>${icon('chevron-left')}</button><span>${page+1} / ${pages}</span><button class="icon-button" id="next-page" aria-label="下一页" ${page===pages-1?'disabled':''}>${icon('chevron-right')}</button></div></div>
+    <div class="pagination"><span role="status">${health?.worker_running===false?'重建进程未运行，已有模型可查看和下载':'照片、模型和任务都保留在本地'}</span><div><button class="icon-button" id="previous-page" aria-label="上一页" ${page===0?'disabled':''}>${icon('chevron-left')}</button><span>${page+1} / ${pages}</span><button class="icon-button" id="next-page" aria-label="下一页" ${page===pages-1?'disabled':''}>${icon('chevron-right')}</button></div></div>
   </main>`;
 }
 function card(s:Session){return `<button class="project-card" data-session="${s.id}"><div class="card-image">${s.job?.status==='succeeded'?`<img src="/api/jobs/${s.job.id}/artifacts/thumbnail.jpg" alt="${esc(s.name)}${s.job?.report?.thumbnail_source==='input_photo'?'采集封面':'重建预览'}">${s.job?.report?.thumbnail_source==='input_photo'?'<span class="cover-label">采集封面</span>':''}`:`<span class="card-empty-icon">${icon(s.kind==='fixture'?'aperture':'scan')}</span>`}${badge(s.job)}</div><div class="card-caption"><strong>${esc(s.name)}</strong><div><span>${s.frame_count??0} 张照片</span><span>${date(s.created)}</span></div>${resultMetadata(s.job)}</div></button>`;}
@@ -270,7 +270,19 @@ async function openSession(id:string,updateUrl=true){
     if(updateUrl)setProjectUrl(id);
     job=jobForLink(next.jobs??[],new URLSearchParams(location.search).get('j'));
     render();
-  }catch(error){toast((error as Error).message,true);}
+  }catch(error){
+    if(request!==navigationRequest)return;
+    if(error instanceof ApiError && error.status===404){
+      const url=new URL(location.href);
+      url.searchParams.delete('p');
+      url.searchParams.delete('j');
+      history.replaceState(null,'',url);
+      goLibrary(false);
+      toast('采集不存在，已返回项目列表。',true);
+      return;
+    }
+    toast((error as Error).message,true);
+  }
 }
 async function reloadSelected(){
   if(selected){
@@ -607,4 +619,23 @@ setInterval(async()=>{
   }catch{/* Retain the last confirmed state during a connection interruption. */}finally{polling=false;}
 },1500);
 render();
-void Promise.all([api('/health'),refreshList()]).then(([value])=>{health=value;if(initialProject&&/^[a-f0-9]{32}$/.test(initialProject))void openSession(initialProject,false);else render();}).catch(error=>toast('后端尚未连接：'+error.message,true));
+async function readHealth(){
+  const response=await fetch('/api/health',{signal:AbortSignal.timeout(5000)});
+  const state=await response.json();
+  if(response.ok || (response.status===503 && state.database_available===true && state.worker_running===false)){
+    return state;
+  }
+  throw new Error('无法读取本地服务状态');
+}
+
+async function initialize(){
+  const request=navigationRequest;
+  const [status,list]=await Promise.allSettled([readHealth(),refreshList()]);
+  health=status.status==='fulfilled'?status.value:undefined;
+  render();
+  if(list.status==='rejected')toast('无法读取项目列表：'+list.reason.message,true);
+  if(request===navigationRequest && initialProject && /^[a-f0-9]{32}$/.test(initialProject)){
+    await openSession(initialProject,false);
+  }
+}
+void initialize();
