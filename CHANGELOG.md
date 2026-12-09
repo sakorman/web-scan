@@ -4,6 +4,10 @@
 
 ## 2026-12-09
 
+### 桌面末端补拍对照
+
+固定相机和初始点后，补 7 张让末帧提高 2.16 dB，13 个留出机位平均下降 0.088 dB。改为只补最近 1 张，末帧提高 2.34 dB，平均提高 0.242 dB，模型增加约 106 KB。仅 6 个机位提高，暂缓调整默认采集策略，下一步换种子复测。[实测和截图](docs/DESK-TAIL.md) · [CoMapGS](https://youngkyoonjang.github.io/projects/comapgs/) · [COLMAP](https://github.com/colmap/colmap/tree/3.13.0) · [上轮提交](https://github.com/sakorman/web-scan/commit/b0abf3799ae8e9caedb49028cbb4c158b1e70f20)
+
 ### 失效书签和重建进程停止时仍可查看项目
 
 打开已失效的项目链接会提示并返回列表，刷新后仍可浏览。健康检查报告重建进程停止时，首页单独提示，继续显示可读取的历史项目。Chrome 已核对数量、模型预览和下载。[复测记录](docs/QA.md#首页项目列表与失效书签)
