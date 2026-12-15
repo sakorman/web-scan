@@ -1,6 +1,37 @@
 export type Backend = 'reference' | 'cuda' | 'brush';
 export type ReconstructionDraft = { backend: Backend; steps: number; max_points: number; resolution?:number; camera_mode?:'auto'|'shared'; evaluation_mode?:'all'|'holdout' };
 
+export type BackendOptionField = 'steps' | 'resolution' | 'max_points';
+
+const BRUSH_OPTIONS: Record<BackendOptionField, readonly number[]> = {
+  steps: [3000, 6000, 10000, 30000],
+  resolution: [512, 1024, 1600],
+  max_points: [50000, 150000, 300000, 500000],
+};
+
+const REFERENCE_OPTIONS: Record<BackendOptionField, readonly number[]> = {
+  steps: [60, 120, 300],
+  resolution: [64, 96, 128],
+  max_points: [192, 384, 768],
+};
+
+/** Build sorted select options for a backend setting, keeping the active draft and matching historical job value. */
+export function backendOptionValues(
+  field: BackendOptionField,
+  backend: Backend,
+  currentValue: number | undefined,
+  historyConfig?: Partial<ReconstructionDraft> | null,
+): number[] {
+  const base = backend === 'brush' ? BRUSH_OPTIONS[field] : REFERENCE_OPTIONS[field];
+  const values = new Set<number>(base);
+  for (const candidate of [currentValue, historyConfig?.backend === backend ? historyConfig[field] : undefined]) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      values.add(candidate);
+    }
+  }
+  return [...values].sort((a, b) => a - b);
+}
+
 export function defaultDraft(backend: Backend): ReconstructionDraft {
   return { backend, steps: backend === 'brush' ? 6000 : 120, max_points: backend === 'brush' ? 150000 : 384, resolution: backend === 'brush' ? 1024 : 96, camera_mode: 'auto', evaluation_mode: 'all' };
 }
