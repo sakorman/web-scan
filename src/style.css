@@ -259,7 +259,11 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .download-option { display: flex; gap: 10px; padding: 15px 12px; border: 1px solid #304767; background: #172840; border-radius: 5px; }
 .download-option>svg { color: #90b9f4; }
 .download-option:hover { border-color: #6c99d5; }
+.log-meta { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid #2b405d; font-size: 11px; color: #8fa8ca; line-height: 1.6; }
 .log-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.8 monospace; color: #b5cbe9; }
+.log-fallback { margin: 0; white-space: pre-line; font-size: 12px; line-height: 1.8; color: #b5cbe9; }
+.log-error { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.log-error p { margin: 0; font-size: 12px; line-height: 1.7; color: #e4a4a3; }
 .help-dialog { width: min(560px,calc(100vw - 32px)); }
 .guide-details { margin-top: 10px; border: 1px solid #2b405d; border-radius: 6px; background: #132237; }
 .guide-summary { padding: 9px 12px; font-size: 12px; font-weight: 500; color: #8fc5ff; cursor: pointer; user-select: none; }
