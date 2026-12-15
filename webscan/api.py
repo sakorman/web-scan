@@ -33,6 +33,19 @@ MAX_FILE = 16 * 1024 * 1024
 MIN_CAPTURE_FRAMES = 12
 MAX_SOURCE_PIXELS = 48_000_000
 NORMALIZED_IMAGE_MAX_DIMENSION = 2400
+ALPHA_BACKGROUND_RGB = (255, 255, 255)
+
+
+def _flatten_alpha(image, background=ALPHA_BACKGROUND_RGB):
+    """Composite alpha or palette transparency onto a uniform RGB background."""
+    has_alpha = image.mode in ("RGBA", "LA", "PA", "RGBa") or (
+        "transparency" in image.info and image.mode in ("P", "L", "RGB")
+    )
+    if not has_alpha:
+        return image.convert("RGB") if image.mode != "RGB" else image
+    rgba = image.convert("RGBA")
+    canvas = Image.new("RGBA", rgba.size, (*background, 255))
+    return Image.alpha_composite(canvas, rgba).convert("RGB")
 # Pillow raises at twice this value.  The explicit check in ``ingest_image``
 # rejects between 48 and 96 MP before decoding pixel data.
 Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
@@ -86,10 +99,12 @@ def ingest_image(store, sid, raw, metadata):
                     raise ValueError("原始图片超过 4800 万像素")
                 focal_exif = focal_length_exif(original)
                 image = ImageOps.exif_transpose(original)
+                if "transparency" in original.info and "transparency" not in image.info:
+                    image.info["transparency"] = original.info["transparency"]
                 if original.format == "PNG" and image.mode in ("I;16", "I"):
                     # Map unsigned 16-bit grayscale to the nearest JPEG level.
                     image = image.convert("I").point(lambda value: (value + 128) / 257)
-                image = image.convert("RGB")
+                image = _flatten_alpha(image)
                 normalized_from = image.size
                 image.thumbnail(
                     (NORMALIZED_IMAGE_MAX_DIMENSION, NORMALIZED_IMAGE_MAX_DIMENSION),
