@@ -230,3 +230,12 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export function canRemoveCaptureFrame(session: { kind?: string; status?: string } | null | undefined): boolean {
+  return !!session && session.kind === 'photos' && session.status === 'capturing';
+}
+
+export function nextPhotoIndexAfterRemove(removedIndex: number, remainingCount: number): number | null {
+  if (remainingCount <= 0) return null;
+  return Math.min(Math.max(0, removedIndex), remainingCount - 1);
+}

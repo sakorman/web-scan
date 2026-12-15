@@ -198,8 +198,12 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .gallery-toolbar>div { display: flex; gap: 8px; }
 .gallery-toolbar .button { font-size: 10px; min-height: 32px; padding: 7px 10px; }
 .photo-gallery { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
-.gallery-photo { min-width: 0; border: 1px solid #344b6d; border-radius: 5px; background: #0f1a2b; padding: 0; overflow: hidden; text-align: left; }
+.gallery-item { position: relative; min-width: 0; }
+.gallery-photo { width: 100%; display: block; min-width: 0; border: 1px solid #344b6d; border-radius: 5px; background: #0f1a2b; padding: 0; overflow: hidden; text-align: left; }
 .gallery-photo:hover { border-color: #8dbaff; }
+.gallery-remove { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,.22); background: rgba(11,21,37,.84); color: #d8e5f8; display: grid; place-items: center; padding: 0; }
+.gallery-remove svg { width: 12px; height: 12px; }
+.gallery-remove:hover:not(:disabled) { border-color: #d97c87; background: rgba(115,34,47,.92); color: #fff; }
 .gallery-photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
 .gallery-photo>span { display: flex; justify-content: space-between; padding: 8px; font-size: 10px; color: #bbd2f4; }
 .gallery-photo small { color: #627fa9; font-size: 8px; }
@@ -210,8 +214,10 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .photo-large.actual-size { display: block; max-height: calc(100dvh - 245px); overflow: auto; cursor: grab; overscroll-behavior: contain; }
 .photo-large.actual-size:active { cursor: grabbing; }
 .photo-large.actual-size img { width: auto; height: auto; max-width: none; max-height: none; margin: auto; user-select: none; }
-.photo-navigation { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+.photo-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .photo-navigation .button { font-size: 11px; }
+.photo-remove { border-color: #5b3a44; color: #efb7bd; }
+.photo-remove:hover:not(:disabled) { border-color: #c86472; background: #331822; color: #ffd9dd; }
 .sample-option { display: flex; align-items: center; gap: 13px; width: 100%; padding: 17px 12px; background: #192940; border: 1px solid #304969; border-radius: 6px; text-align: left; margin-top: 12px; }
 .sample-option>svg:first-child { width: 25px; height: 25px; color: #91b9f1; }
 .sample-option>svg:last-child { margin-left: auto; width: 14px; color: #738cae; }
