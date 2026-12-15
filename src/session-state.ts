@@ -230,3 +230,34 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export type SessionSummaryJob = {
+  id: string;
+  status: string;
+  updated?: number;
+  report?: Record<string, any> | null;
+};
+
+export type SessionSummary = {
+  job?: SessionSummaryJob | null;
+  succeeded_job?: SessionSummaryJob | null;
+  jobs?: readonly SessionSummaryJob[];
+};
+
+/** Return the latest completed model for a session, even when a newer retry failed or is running. */
+export function latestSucceededJob<T extends SessionSummaryJob>(
+  session: { job?: T | null; succeeded_job?: T | null; jobs?: readonly T[] },
+): T | null {
+  if (session.succeeded_job?.status === 'succeeded') return session.succeeded_job;
+  if (session.job?.status === 'succeeded') return session.job;
+  return session.jobs?.find((item) => item.status === 'succeeded') ?? null;
+}
+
+export function hasSucceededModel(session: SessionSummary): boolean {
+  return latestSucceededJob(session) !== null;
+}
+
+/** Count distinct sessions that have at least one succeeded model. */
+export function countReadySessions(sessions: readonly SessionSummary[]): number {
+  return sessions.filter(hasSucceededModel).length;
+}
