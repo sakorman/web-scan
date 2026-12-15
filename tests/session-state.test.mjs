@@ -69,3 +69,35 @@ test('only project links without a version default to the latest job', () => {
   assert.equal(jobForLink(jobs, ''), null);
   assert.equal(jobForLink([], null), null);
 });
+
+test('drafts survive page reload across new ReconstructionDrafts instances via storage', () => {
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  // User edits session A to 1500 steps and 512 resolution in brush mode
+  const instance1 = new ReconstructionDrafts(mockStorage);
+  instance1.save('session-a', { backend: 'brush', steps: 1500, resolution: 512, max_points: 60000 });
+
+  // User sets session B independently
+  instance1.save('session-b', { backend: 'reference', steps: 300, resolution: 96, max_points: 192 });
+
+  // Page reloads: new instance created with the same storage
+  const instance2 = new ReconstructionDrafts(mockStorage);
+  const reloadedA = instance2.get('session-a', defaultDraft('brush'));
+  assert.equal(reloadedA.steps, 1500);
+  assert.equal(reloadedA.resolution, 512);
+  assert.equal(reloadedA.max_points, 60000);
+
+  const reloadedB = instance2.get('session-b', defaultDraft('reference'));
+  assert.equal(reloadedB.steps, 300);
+  assert.equal(reloadedB.resolution, 96);
+
+  // Unrelated session C gets its default draft without interference
+  const reloadedC = instance2.get('session-c', defaultDraft('brush'));
+  assert.equal(reloadedC.steps, 6000);
+});
+

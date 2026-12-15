@@ -5,12 +5,76 @@ export function defaultDraft(backend: Backend): ReconstructionDraft {
   return { backend, steps: backend === 'brush' ? 6000 : 120, max_points: backend === 'brush' ? 150000 : 384, resolution: backend === 'brush' ? 1024 : 96, camera_mode: 'auto', evaluation_mode: 'all' };
 }
 
+export type StorageLike = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+};
+
+const DRAFT_STORAGE_PREFIX = 'webscan.draft.';
+
 /** A rerender or a background job response must not overwrite the user's next run. */
 export class ReconstructionDrafts {
   private sessions = new Map<string, { backend: Backend; modes: Map<Backend, ReconstructionDraft> }>();
+  private storage: StorageLike | null;
+
+  constructor(storage?: StorageLike | null) {
+    if (storage !== undefined) {
+      this.storage = storage;
+    } else {
+      try {
+        this.storage = typeof globalThis !== 'undefined' && globalThis.sessionStorage ? globalThis.sessionStorage : null;
+      } catch {
+        this.storage = null;
+      }
+    }
+  }
+
+  private loadStored(session: string): { backend: Backend; modes: Map<Backend, ReconstructionDraft> } | undefined {
+    if (!this.storage) return undefined;
+    try {
+      const raw = this.storage.getItem(DRAFT_STORAGE_PREFIX + session);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && typeof parsed.backend === 'string' && parsed.modes && typeof parsed.modes === 'object') {
+        const modes = new Map<Backend, ReconstructionDraft>();
+        for (const [key, val] of Object.entries(parsed.modes)) {
+          if (val && typeof val === 'object') {
+            modes.set(key as Backend, val as ReconstructionDraft);
+          }
+        }
+        const backend = parsed.backend as Backend;
+        if (modes.has(backend)) {
+          return { backend, modes };
+        }
+      }
+    } catch {
+      // Ignore corrupted or inaccessible storage
+    }
+    return undefined;
+  }
+
+  private persist(session: string, entry: { backend: Backend; modes: Map<Backend, ReconstructionDraft> }): void {
+    if (!this.storage) return;
+    try {
+      const serialized = {
+        backend: entry.backend,
+        modes: Object.fromEntries(entry.modes.entries()),
+      };
+      this.storage.setItem(DRAFT_STORAGE_PREFIX + session, JSON.stringify(serialized));
+    } catch {
+      // Ignore storage write failures
+    }
+  }
 
   get(session: string, initial: ReconstructionDraft): ReconstructionDraft {
     let entry = this.sessions.get(session);
+    if (!entry) {
+      entry = this.loadStored(session);
+      if (entry) {
+        this.sessions.set(session, entry);
+      }
+    }
     if (!entry) {
       entry = { backend: initial.backend, modes: new Map([[initial.backend, { ...initial }]]) };
       this.sessions.set(session, entry);
@@ -23,10 +87,17 @@ export class ReconstructionDrafts {
     const entry = this.sessions.get(session)!;
     entry.backend = draft.backend;
     entry.modes.set(draft.backend, { ...draft });
+    this.persist(session, entry);
   }
 
   switchBackend(session: string, backend: Backend): ReconstructionDraft {
-    const entry = this.sessions.get(session);
+    let entry = this.sessions.get(session);
+    if (!entry) {
+      entry = this.loadStored(session);
+      if (entry) {
+        this.sessions.set(session, entry);
+      }
+    }
     const draft = entry?.modes.get(backend) ?? defaultDraft(backend);
     this.save(session, draft);
     return { ...draft };
