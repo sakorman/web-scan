@@ -574,7 +574,7 @@ async function uploadFiles(files:File[]){
             await send(frame,{source:'video',original_name:file.name,video_time_seconds:time});
           });budget-=count;
         }else{
-          if(file.size>16*1024*1024)throw new Error(`${file.name} 超过 16 MB`);
+          if(file.size>16*1024*1024)throw new Error(`${file.name} 超过 16 MB，未能导入。请压缩或更换后重试。`);
           await send(file,{source:'import',original_name:file.name});budget--;
         }
       }
