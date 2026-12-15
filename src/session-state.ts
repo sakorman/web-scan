@@ -197,3 +197,34 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+export type SessionSummaryJob = {
+  id: string;
+  status: string;
+  updated?: number;
+  report?: Record<string, any> | null;
+};
+
+export type SessionSummary = {
+  job?: SessionSummaryJob | null;
+  succeeded_job?: SessionSummaryJob | null;
+  jobs?: readonly SessionSummaryJob[];
+};
+
+/** Return the latest completed model for a session, even when a newer retry failed or is running. */
+export function latestSucceededJob<T extends SessionSummaryJob>(
+  session: { job?: T | null; succeeded_job?: T | null; jobs?: readonly T[] },
+): T | null {
+  if (session.succeeded_job?.status === 'succeeded') return session.succeeded_job;
+  if (session.job?.status === 'succeeded') return session.job;
+  return session.jobs?.find((item) => item.status === 'succeeded') ?? null;
+}
+
+export function hasSucceededModel(session: SessionSummary): boolean {
+  return latestSucceededJob(session) !== null;
+}
+
+/** Count distinct sessions that have at least one succeeded model. */
+export function countReadySessions(sessions: readonly SessionSummary[]): number {
+  return sessions.filter(hasSucceededModel).length;
+}
