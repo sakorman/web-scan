@@ -121,16 +121,33 @@ def prepare(source, sparse, folder, sfm, sid):
     return frames
 
 
+_MISSING_SPARSE_HINT = (
+    "未找到 COLMAP 稀疏模型。请选择包含 images/ 和 sparse/ 的采集目录，"
+    "或用 --sparse 指定已有模型目录。只有照片时，可在工作台新建采集并导入照片。"
+)
+
+
+def _has_cameras(directory: Path) -> bool:
+    return any((directory / f"cameras.{ext}").exists() for ext in ("bin", "txt"))
+
+
 def import_capture(source, sparse, data, name):
     source = Path(source).resolve()
     if sparse is None:
         sparse = source / "sparse"
-        if not any((sparse / f"cameras.{ext}").exists() for ext in ("bin", "txt")):
-            models = [p for p in sparse.iterdir() if p.is_dir()
-                      and any((p / f"cameras.{ext}").exists() for ext in ("bin", "txt"))]
-            if len(models) != 1:
-                raise ValueError("请用 --sparse 指定一份稀疏模型")
+        if not sparse.is_dir():
+            raise ValueError(_MISSING_SPARSE_HINT)
+        if not _has_cameras(sparse):
+            models = [p for p in sparse.iterdir() if p.is_dir() and _has_cameras(p)]
+            if not models:
+                raise ValueError(_MISSING_SPARSE_HINT)
+            if len(models) > 1:
+                raise ValueError("在 sparse/ 下找到多个稀疏模型，请用 --sparse 指定其中一个模型目录。")
             sparse = models[0]
+    else:
+        sparse = Path(sparse).resolve()
+        if not sparse.is_dir() or not _has_cameras(sparse):
+            raise ValueError(_MISSING_SPARSE_HINT)
     name = name.strip()
     if not 1 <= len(name) <= 80:
         raise ValueError("采集名称为 1–80 个字符")
@@ -167,7 +184,10 @@ def main():
     parser.add_argument("--data", type=Path, default=Path(".data"))
     parser.add_argument("--name", help="Studio capture name")
     args = parser.parse_args()
-    sid = import_capture(args.source, args.sparse, args.data, args.name or args.source.resolve().name)
+    try:
+        sid = import_capture(args.source, args.sparse, args.data, args.name or args.source.resolve().name)
+    except (ValueError, FileNotFoundError) as exc:
+        parser.exit(1, f"{exc}\n")
     print(sid)
 
 
