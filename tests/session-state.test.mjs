@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -99,5 +99,11 @@ test('drafts survive page reload across new ReconstructionDrafts instances via s
   // Unrelated session C gets its default draft without interference
   const reloadedC = instance2.get('session-c', defaultDraft('brush'));
   assert.equal(reloadedC.steps, 6000);
+});
+
+test('formatImportSummary reports added, skipped, and total frames', () => {
+  assert.equal(formatImportSummary(8, 0, 8), '导入完成，新增 8 张，现有 8 张照片');
+  assert.equal(formatImportSummary(0, 8, 8), '导入完成，新增 0 张，重复 8 张，现有 8 张照片');
+  assert.equal(formatImportSummary(1, 1, 10), '导入完成，新增 1 张，重复 1 张，现有 10 张照片');
 });
 

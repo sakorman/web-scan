@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -547,7 +547,7 @@ async function flushPending(sid:string){
   finally{await queue.finish();}
 }
 async function uploadFiles(files:File[]){
-  if(!files.length||!selected||busy)return;const sid=selected.id;
+  if(!files.length||!selected||busy)return;const sid=selected.id;const beforeCount=selected.frames?.length??0;
   await action(async()=>{
     await flushPending(sid);
     let prepared=0,uploaded=0;
@@ -578,7 +578,11 @@ async function uploadFiles(files:File[]){
         }
       }
     }finally{await queue.finish();}
-    selected=await api(`/sessions/${sid}`);job=selected!.jobs?.[0]??null;await refreshList();toast(`导入完成，现有 ${selected!.frames?.length??0} 张照片`);
+    selected=await api(`/sessions/${sid}`);job=selected!.jobs?.[0]??null;await refreshList();
+    const totalCount=selected!.frames?.length??0;
+    const added=Math.max(0,totalCount-beforeCount);
+    const skipped=Math.max(0,prepared-added);
+    toast(formatImportSummary(added,skipped,totalCount));
   });
   if(selected?.id===sid)await reloadSelected();
 }

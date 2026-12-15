@@ -135,3 +135,11 @@ export function jobForLink<T extends {id: string}>(jobs: readonly T[], requested
   if (requested === null) return jobs[0] ?? null;
   return jobs.find(job => job.id === requested) ?? null;
 }
+
+export function formatImportSummary(added: number, skipped: number, total: number): string {
+  if (skipped > 0) {
+    return `导入完成，新增 ${added} 张，重复 ${skipped} 张，现有 ${total} 张照片`;
+  }
+  return `导入完成，新增 ${added} 张，现有 ${total} 张照片`;
+}
+
