@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, viewPhotoOptions } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,54 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('viewPhotoOptions preserves original album numbering when photos fail localization', () => {
+  const frames15 = Array.from({ length: 15 }, (_, i) => ({ id: `f${i}` }));
+  // First photo (index 0) unregistered: 14 localized views correspond to photos 2..15.
+  const viewsAfterFirstMissing = frames15.slice(1).map((f, idx) => ({
+    image_name: `${String(idx + 1).padStart(4, '0')}-${f.id}.jpg`,
+  }));
+  const options15 = viewPhotoOptions(viewsAfterFirstMissing, { frames: frames15, posed: false });
+  assert.equal(options15.length, 14);
+  assert.equal(options15[0].label, '照片 2');
+  assert.equal(options15[0].index, 0);
+  assert.equal(options15[13].label, '照片 15');
+  assert.equal(options15[13].index, 13);
+
+  // Middle and tail photos unregistered: 12 frames, photos 2, 10, 11, 12 failed -> 1, 3, 4, 5, 6, 7, 8, 9.
+  const frames12 = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}` }));
+  const registeredIndices = [0, 2, 3, 4, 5, 6, 7, 8];
+  const viewsSparse = registeredIndices.map((idx) => ({
+    image_name: `${String(idx).padStart(4, '0')}-${frames12[idx].id}.jpg`,
+  }));
+  const optionsSparse = viewPhotoOptions(viewsSparse, { frames: frames12, posed: false });
+  assert.deepEqual(
+    optionsSparse.map((o) => [o.label, o.index]),
+    [
+      ['照片 1', 0],
+      ['照片 3', 1],
+      ['照片 4', 2],
+      ['照片 5', 3],
+      ['照片 6', 4],
+      ['照片 7', 5],
+      ['照片 8', 6],
+      ['照片 9', 7],
+    ],
+  );
+
+  // Posed import fallback / unmatched views still label sequentially without crashing.
+  const posedFrames = [
+    { id: 'a', metadata: { source: 'posed', original_name: 'room-02.jpg' } },
+    { id: 'b', metadata: { source: 'posed', original_name: 'room-01.jpg' } },
+  ];
+  const posedOptions = viewPhotoOptions(
+    [{ image_name: 'room-01.jpg' }, { image_name: 'room-02.jpg' }],
+    { frames: posedFrames, posed: true },
+  );
+  assert.deepEqual(
+    posedOptions.map((o) => [o.label, o.index]),
+    [
+      ['照片 1', 1],
+      ['照片 2', 0],
+    ],
+  );
+});
