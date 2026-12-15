@@ -143,3 +143,22 @@ export function formatImportSummary(added: number, skipped: number, total: numbe
   return `导入完成，新增 ${added} 张，现有 ${total} 张照片`;
 }
 
+export function formatDownloadColorNote(colorModel?: string | null): string {
+  if (colorModel === 'SH0') {
+    return '模型为相对尺度。splat 与 PLY 均只保留基础颜色。';
+  }
+  if (colorModel === 'SH3') {
+    return '模型为相对尺度。splat 只保留基础颜色，PLY 保留三阶球谐颜色。';
+  }
+  return '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。';
+}
+
+export function plyColorDescription(colorModel?: string | null): string {
+  if (colorModel === 'SH0') {
+    return '完整训练产物，保留基础颜色';
+  }
+  if (colorModel === 'SH3') {
+    return '完整训练产物，保留三阶球谐颜色';
+  }
+  return '完整训练产物，保留高斯参数';
+}

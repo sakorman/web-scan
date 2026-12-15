@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, plyColorDescription } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -107,3 +107,18 @@ test('formatImportSummary reports added, skipped, and total frames', () => {
   assert.equal(formatImportSummary(1, 1, 10), '导入完成，新增 1 张，重复 1 张，现有 10 张照片');
 });
 
+test('download color notes and ply descriptions reflect actual color model', () => {
+  // SH0: base colors only (e.g. CPU reference reconstruction)
+  assert.equal(plyColorDescription('SH0'), '完整训练产物，保留基础颜色');
+  assert.equal(formatDownloadColorNote('SH0'), '模型为相对尺度。splat 与 PLY 均只保留基础颜色。');
+
+  // SH3: 3rd order spherical harmonics (e.g. GPU brush reconstruction)
+  assert.equal(plyColorDescription('SH3'), '完整训练产物，保留三阶球谐颜色');
+  assert.equal(formatDownloadColorNote('SH3'), '模型为相对尺度。splat 只保留基础颜色，PLY 保留三阶球谐颜色。');
+
+  // Unknown / unrecorded color model: generic non-committal wording
+  assert.equal(plyColorDescription(null), '完整训练产物，保留高斯参数');
+  assert.equal(plyColorDescription(undefined), '完整训练产物，保留高斯参数');
+  assert.equal(formatDownloadColorNote(null), '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。');
+  assert.equal(formatDownloadColorNote(undefined), '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。');
+});
