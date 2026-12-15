@@ -30,11 +30,11 @@ export class ReconstructionDrafts {
     }
   }
 
-  private loadStored(session: string): { backend: Backend; modes: Map<Backend, ReconstructionDraft> } | null {
-    if (!this.storage) return null;
+  private loadStored(session: string): { backend: Backend; modes: Map<Backend, ReconstructionDraft> } | undefined {
+    if (!this.storage) return undefined;
     try {
       const raw = this.storage.getItem(DRAFT_STORAGE_PREFIX + session);
-      if (!raw) return null;
+      if (!raw) return undefined;
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && typeof parsed.backend === 'string' && parsed.modes && typeof parsed.modes === 'object') {
         const modes = new Map<Backend, ReconstructionDraft>();
@@ -43,14 +43,15 @@ export class ReconstructionDrafts {
             modes.set(key as Backend, val as ReconstructionDraft);
           }
         }
-        if (modes.size > 0) {
-          return { backend: parsed.backend as Backend, modes };
+        const backend = parsed.backend as Backend;
+        if (modes.has(backend)) {
+          return { backend, modes };
         }
       }
     } catch {
       // Ignore corrupted or inaccessible storage
     }
-    return null;
+    return undefined;
   }
 
   private persist(session: string, entry: { backend: Backend; modes: Map<Backend, ReconstructionDraft> }): void {
@@ -77,7 +78,6 @@ export class ReconstructionDrafts {
     if (!entry) {
       entry = { backend: initial.backend, modes: new Map([[initial.backend, { ...initial }]]) };
       this.sessions.set(session, entry);
-      this.persist(session, entry);
     }
     return { ...entry.modes.get(entry.backend)! };
   }
