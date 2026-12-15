@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, describeJobLog, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,44 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('describeJobLog shows version log content and explicit terminal fallback when historical logs are absent', () => {
+  const olderJob = {
+    id: 'job-old',
+    status: 'succeeded',
+    updated: 1765350000,
+    config: { steps: 1500, resolution: 768 },
+    report: { gaussians: 13994 },
+  };
+  const newerJob = {
+    id: 'job-new',
+    status: 'succeeded',
+    updated: 1765353600,
+    config: { steps: 3000, resolution: 1024 },
+    report: { gaussians: 14135 },
+  };
+
+  // Historical job without retained log files: must NOT say "暂时还没有日志输出"
+  const noLogDesc = describeJobLog(olderJob, { text: '', has_log: false, status: 'succeeded', updated: 1765350000 });
+  assert.equal(noLogDesc.hasLog, false);
+  assert.ok(noLogDesc.meta.includes('已完成'));
+  assert.ok(noLogDesc.meta.includes('13,994 个高斯'));
+  assert.ok(noLogDesc.body.includes('最终状态：已完成'));
+  assert.ok(noLogDesc.body.includes('完成时间：'));
+  assert.ok(!noLogDesc.body.includes('暂时还没有日志输出'));
+
+  // Newer historical job with retained brush log: updates to show that version's log and metadata
+  const withLogDesc = describeJobLog(newerJob, {
+    text: '[brush_cli] Eval iter 3000: PSNR 21.5, ssim 0.89',
+    has_log: true,
+    status: 'succeeded',
+    updated: 1765353600,
+  });
+  assert.equal(withLogDesc.hasLog, true);
+  assert.ok(withLogDesc.meta.includes('14,135 个高斯'));
+  assert.ok(withLogDesc.body.includes('Eval iter 3000'));
+
+  // Active running job with empty log still indicates waiting for output
+  const runningDesc = describeJobLog({ id: 'job-run', status: 'running' }, { text: '', has_log: false, status: 'running' });
+  assert.equal(runningDesc.hasLog, false);
+  assert.ok(runningDesc.body.includes('暂时还没有日志输出'));
+});
