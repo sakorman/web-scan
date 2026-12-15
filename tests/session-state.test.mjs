@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, backendOptionValues, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,22 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('backendOptionValues keeps matching historical job values after applying a preset', () => {
+  const historicalGpuJob = { backend: 'brush', steps: 500, resolution: 768, max_points: 80000 };
+  assert.deepEqual(
+    backendOptionValues('steps', 'brush', 6000, historicalGpuJob),
+    [500, 3000, 6000, 10000, 30000],
+  );
+  assert.deepEqual(
+    backendOptionValues('resolution', 'brush', 1024, historicalGpuJob),
+    [512, 768, 1024, 1600],
+  );
+  assert.deepEqual(
+    backendOptionValues('max_points', 'brush', 150000, historicalGpuJob),
+    [50000, 80000, 150000, 300000, 500000],
+  );
+  assert.deepEqual(
+    backendOptionValues('steps', 'reference', 120, historicalGpuJob),
+    [60, 120, 300],
+  );
+});
