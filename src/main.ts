@@ -110,7 +110,7 @@ function render(){
       if(!container.isConnected)return;
       comparison=open;
       updateReportComparison();
-    }, job.report?.evaluation_images as any).then(cleanup=>{
+    }, {frames:selected.frames??[],posed:selected.kind==='posed'}, job.report?.evaluation_images as any).then(cleanup=>{
       if(container.isConnected){viewerCleanup=cleanup;container.querySelector('.viewer-loading')?.remove();}else cleanup();
     }).catch(error=>{
       if(!container.isConnected)return;
