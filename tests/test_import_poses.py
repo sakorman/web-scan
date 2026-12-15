@@ -66,3 +66,21 @@ def test_posed_subdirectories_and_failed_import_are_isolated(tmp_path):
     with store.transaction() as db:
         assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
     assert [p.name for p in (data / "sessions").iterdir()] == [sid]
+
+
+def test_missing_or_empty_sparse_prints_actionable_message_without_traceback(tmp_path):
+    source, data = tmp_path / "capture", tmp_path / "store"
+    (source / "images").mkdir(parents=True)
+
+    missing = invoke(source, data)
+    assert missing.returncode == 1
+    assert "Traceback" not in missing.stderr
+    assert "未找到 COLMAP 稀疏模型" in missing.stderr
+    assert "--sparse" in missing.stderr
+
+    (source / "sparse").mkdir()
+    empty = invoke(source, data)
+    assert empty.returncode == 1
+    assert "Traceback" not in empty.stderr
+    assert "未找到 COLMAP 稀疏模型" in empty.stderr
+    assert "--sparse" in empty.stderr
