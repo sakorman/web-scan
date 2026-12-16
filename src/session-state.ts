@@ -143,7 +143,10 @@ export function formatImportSummary(added: number, skipped: number, total: numbe
   return `导入完成，新增 ${added} 张，现有 ${total} 张照片`;
 }
 
-export function formatDownloadColorNote(colorModel?: string | null): string {
+export function formatDownloadColorNote(colorModel?: string | null, hasSpz: boolean = false): string {
+  if (hasSpz) {
+    return '模型为相对尺度。SPZ 适合网页快速分享与查看，PLY 保留训练输出的完整颜色与高斯参数。';
+  }
   if (colorModel === 'SH0') {
     return '模型为相对尺度。splat 与 PLY 均只保留基础颜色。';
   }
@@ -151,6 +154,24 @@ export function formatDownloadColorNote(colorModel?: string | null): string {
     return '模型为相对尺度。splat 只保留基础颜色，PLY 保留三阶球谐颜色。';
   }
   return '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。';
+}
+
+export function formatDownloadIntro(files: { name: string }[]): string {
+  const fileNames = new Set(files.map(f => f.name));
+  const hasSpz = Array.from(fileNames).some(name => name.endsWith('.spz'));
+  const hasPly = fileNames.has('gaussians.ply') || Array.from(fileNames).some(name => name.endsWith('.ply'));
+  const hasSplat = fileNames.has('preview.splat') || Array.from(fileNames).some(name => name.endsWith('.splat'));
+
+  if (hasSpz) {
+    return '推荐下载 SPZ 用于网页与分享；如需完整高斯参数或进其他 3DGS 工具精修，请下载 PLY。文件会带上项目名。';
+  }
+  if (hasPly && hasSplat) {
+    return '归档与 SuperSplat 精修首选 PLY（保留完整高斯参数）；轻量网页查看可选 splat。文件会带上项目名。';
+  }
+  if (hasPly) {
+    return '优先下载 PLY，其他 3DGS 工具也能使用。文件会带上项目名，方便区分。';
+  }
+  return '文件从本机直接传输，下载文件名会带上项目名，方便区分。';
 }
 
 export function plyColorDescription(colorModel?: string | null): string {
@@ -168,4 +189,3 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
-
