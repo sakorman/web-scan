@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, plyColorDescription, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -516,14 +516,22 @@ async function showDownloads(){
     const result:{files:{name:string;bytes:number;filename:string;url:string}[]}=await api(`/jobs/${jid}/artifacts`);
     if(job?.id!==jid||!pane.isConnected)return;
     const colorModel = job?.report?.color_model;
+    const hasSpz = result.files.some(file => file.name.endsWith('.spz'));
     const labels:Record<string,[string,string]>={
+      'preview.spz':['压缩高斯 SPZ','轻量高压缩格式，适合网页分享与查看'],
       'gaussians.ply':['高斯模型 PLY', plyColorDescription(colorModel)],
       'preview.splat':['网页模型 splat','轻量格式，适合网页查看'],
       'cameras.json':['相机参数','相机位置与坐标信息'],
       'report.json':['训练报告','配置、耗时和质量指标'],
     };
     const files=result.files.filter(file=>labels[file.name]);
-    pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">优先下载 PLY，其他 3DGS 工具也能使用。文件会带上项目名，方便区分。</p><div class="download-list">${files.map(file=>`<a class="download-option ${file.name==='gaussians.ply'?'recommended':''}" href="${esc(file.url)}" download="${esc(file.filename)}">${icon('download')}<span><strong>${labels[file.name][0]}${file.name==='gaussians.ply'?'<em>推荐</em>':''}</strong><small>${labels[file.name][1]}</small><span class="file-size">${formatFileSize(file.bytes)}</span></span></a>`).join('')||'<p class="download-empty">文件已不在本机，请重新重建。</p>'}</div><p class="download-note">${formatDownloadColorNote(colorModel)}</p>`;
+    const intro=formatDownloadIntro(files);
+    const colorNote=formatDownloadColorNote(colorModel, hasSpz);
+    pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">${esc(intro)}</p><div class="download-list">${files.map(file=>{
+      const isRec = file.name === 'preview.spz' || (file.name === 'gaussians.ply' && !hasSpz);
+      const tag = file.name === 'preview.spz' ? '<em>推荐分享</em>' : file.name === 'gaussians.ply' ? (hasSpz ? '<em>完整参数</em>' : '<em>推荐</em>') : '';
+      return `<a class="download-option ${isRec?'recommended':''}" href="${esc(file.url)}" download="${esc(file.filename)}">${icon('download')}<span><strong>${labels[file.name][0]}${tag}</strong><small>${labels[file.name][1]}</small><span class="file-size">${formatFileSize(file.bytes)}</span></span></a>`;
+    }).join('')||'<p class="download-empty">文件已不在本机，请重新重建。</p>'}</div><p class="download-note">${esc(colorNote)}</p>`;
     createIcons({icons});
   }catch(error){if(pane.isConnected)pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">无法读取下载文件：${esc((error as Error).message)}</p>`;}
 }

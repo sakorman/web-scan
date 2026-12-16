@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, plyColorDescription } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -122,3 +122,30 @@ test('download color notes and ply descriptions reflect actual color model', () 
   assert.equal(formatDownloadColorNote(null), '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。');
   assert.equal(formatDownloadColorNote(undefined), '模型为相对尺度。splat 只保留基础颜色，PLY 保留训练输出的颜色参数。');
 });
+
+test('formatDownloadIntro and color notes adapt dynamically to whether SPZ exists', () => {
+  const filesWithoutSpz = [
+    { name: 'gaussians.ply' },
+    { name: 'preview.splat' },
+    { name: 'cameras.json' },
+    { name: 'report.json' },
+  ];
+  const introWithoutSpz = formatDownloadIntro(filesWithoutSpz);
+  assert.match(introWithoutSpz, /PLY/);
+  assert.match(introWithoutSpz, /splat/);
+  assert.doesNotMatch(introWithoutSpz, /SPZ/);
+  assert.doesNotMatch(formatDownloadColorNote('SH3', false), /SPZ/);
+
+  const filesWithSpz = [
+    { name: 'preview.spz' },
+    { name: 'gaussians.ply' },
+    { name: 'preview.splat' },
+    { name: 'cameras.json' },
+    { name: 'report.json' },
+  ];
+  const introWithSpz = formatDownloadIntro(filesWithSpz);
+  assert.match(introWithSpz, /SPZ/);
+  assert.match(introWithSpz, /PLY/);
+  assert.match(formatDownloadColorNote('SH3', true), /SPZ/);
+});
+
