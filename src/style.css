@@ -261,6 +261,17 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .download-option:hover { border-color: #6c99d5; }
 .log-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.8 monospace; color: #b5cbe9; }
 .help-dialog { width: min(560px,calc(100vw - 32px)); }
+.guide-details { margin-top: 10px; border: 1px solid #2b405d; border-radius: 6px; background: #132237; }
+.guide-summary { padding: 9px 12px; font-size: 12px; font-weight: 500; color: #8fc5ff; cursor: pointer; user-select: none; }
+.guide-summary:hover { color: #b5d8ff; }
+.guide-summary:focus-visible { outline: 2px solid #8fc5ff; outline-offset: 2px; }
+.guide-steps { padding: 0 14px 12px; font-size: 12px; line-height: 1.8; color: #93acca; border-top: 1px solid #1e334f; }
+.guide-steps ol { margin: 10px 0 8px 18px; padding: 0; }
+.guide-steps li { margin-bottom: 8px; }
+.guide-steps li strong { color: #d0e2fa; }
+.guide-steps code { font: 11px monospace; background: #0c1827; padding: 2px 5px; border-radius: 4px; color: #b5cbe9; }
+.guide-steps .code-block { margin: 6px 0; padding: 8px 10px; background: #0c1827; border: 1px solid #243954; border-radius: 4px; font: 11px/1.6 monospace; overflow-x: auto; color: #b5cbe9; }
+.guide-note { font-size: 11.5px; color: #6d8ba9; margin-top: 8px; }
 .toast { position: fixed; bottom: 38px; left: 50%; transform: translateX(-50%); background: #203d66; color: #e4efff; border: 1px solid #5983be; padding: 12px 18px; border-radius: 6px; box-shadow: 0 8px 35px #0007; font-size: 12px; z-index: 200; max-width: calc(100vw - 32px); line-height: 1.7; }
 .toast.error { background: #462b32; border-color: #97565e; color: #ffe0e1; }
 .mobile-only, .rail-close, .inspector-close, .inspector-toggle, .rail-scrim, .inspector-scrim { display: none; }
