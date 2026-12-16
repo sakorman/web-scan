@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -147,5 +147,15 @@ test('formatDownloadIntro and color notes adapt dynamically to whether SPZ exist
   assert.match(introWithSpz, /SPZ/);
   assert.match(introWithSpz, /PLY/);
   assert.match(formatDownloadColorNote('SH3', true), /SPZ/);
+});
+
+test('mobileGuideMarkup renders accessible collapsible details with actionable HTTPS steps', () => {
+  const markup = mobileGuideMarkup();
+  assert.match(markup, /<details\b[^>]*\bid="mobile-guide-details"/);
+  assert.match(markup, /<summary\b[^>]*>查看手机配置步骤<\/summary>/);
+  assert.match(markup, /WEBSCAN_ALLOWED_HOSTS=/);
+  assert.match(markup, /--cert\b/);
+  assert.match(markup, /--key\b/);
+  assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 

@@ -184,3 +184,8 @@ export function plyColorDescription(colorModel?: string | null): string {
   return '完整训练产物，保留高斯参数';
 }
 
+export function mobileGuideMarkup(): string {
+  return `<details class="guide-details" id="mobile-guide-details"><summary class="guide-summary">查看手机配置步骤</summary><div class="guide-steps"><ol><li><strong>同一局域网：</strong>确保手机与电脑连接到同一个 Wi-Fi 或局域网络。</li><li><strong>准备 HTTPS 证书：</strong>由于移动浏览器安全限制，调用手机摄像头必须使用受信任的 HTTPS 地址（普通 <code>http://电脑IP:8787</code> 无法调用相机）。准备好有效的证书文件与私钥。</li><li><strong>启动服务：</strong>在电脑端设置允许的主机名并指定证书启动服务：<pre class="code-block"><code>WEBSCAN_ALLOWED_HOSTS=&lt;电脑IP&gt; \\
+  .venv/bin/python -m webscan --host 0.0.0.0 \\
+  --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
+}
