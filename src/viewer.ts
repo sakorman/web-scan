@@ -4,7 +4,7 @@ import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { RenderScheduler } from './render-scheduler';
 import { applyPhotoPose, applyPhotoProjection, fitPhoto, type PhotoView } from './camera';
 
-export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:(()=>void)|null)=>void):Promise<()=>void>{
+export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:((photoIndex?:number)=>void)|null)=>void,evaluationImages?:any[]):Promise<()=>void>{
   const renderer=new THREE.WebGLRenderer({antialias:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.setClearColor(0x0b111c,1);
@@ -78,15 +78,37 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
     if(response.ok)views=(await response.json()).views??[];
     await mesh.initialized;
     if(!container.isConnected){cleanup();return ()=>{};}
-    mesh.maxSh=3;mesh.updateGenerator();
-    views.forEach((v,i)=>{const option=new Option(`照片 ${i+1}`,String(i));select.add(option);});
+    const evalStems = new Set(
+      (evaluationImages ?? []).map(img => {
+        const raw = typeof img === 'string' ? img : img?.name ?? '';
+        return raw.replace(/\.[^.]+$/, '');
+      }).filter(Boolean)
+    );
+    views.forEach((v,i)=>{
+      const stem = (v.image_name ?? '').replace(/\.[^.]+$/, '');
+      const isEval = evalStems.has(stem) || evalStems.has(v.image_name ?? '');
+      const label = isEval ? `照片 ${i+1}（评估）` : `照片 ${i+1}`;
+      const option = new Option(label, String(i));
+      select.add(option);
+    });
     const calibrated=!!views.length&&views.every(v=>v.width&&v.height&&v.image_name);
     toolbar.querySelector<HTMLButtonElement>('[data-mode="photo"]')!.disabled=!calibrated;
     ready=true;
     change(calibrated?'photo':startWalk&&views.length?'walk':'orbit');
-    onComparisonReady?.(calibrated ? () => {
+    onComparisonReady?.(calibrated ? (targetPhotoIndex?: number) => {
+      if (typeof targetPhotoIndex === 'number') {
+        const prefix = `${String(targetPhotoIndex).padStart(4, '0')}-`;
+        const found = views.findIndex((v, i) => {
+          const name = v.image_name ?? '';
+          return name.startsWith(prefix) || name === String(targetPhotoIndex) || i === targetPhotoIndex;
+        });
+        if (found >= 0) {
+          index = found;
+          select.value = String(index);
+        }
+      }
       change('photo');
-      compare.click();
+      if (photo.hidden) compare.click();
       compare.focus();
     } : null);
     status.remove();

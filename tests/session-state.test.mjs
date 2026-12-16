@@ -59,6 +59,10 @@ test('report photo links require the frozen photo name or a posed import name', 
   assert.equal(reportPhotoIndex('window.jpg',frames,true),1);
   assert.equal(reportPhotoIndex('window.jpg',frames,false),-1);
   assert.equal(reportPhotoIndex('0000-left.jpg',frames,true),0);
+  assert.equal(reportPhotoIndex('0001-right.png',frames,false),1);
+  assert.equal(reportPhotoIndex('0000-left.png',frames,false),0);
+  assert.equal(reportPhotoIndex('0123-room.png',frames,true),0);
+  assert.equal(reportPhotoIndex('window.png',frames,true),1);
 });
 
 test('only project links without a version default to the latest job', () => {

@@ -122,13 +122,21 @@ export function reportPhotoIndex(
   frames: ReadonlyArray<{id: string; metadata?: {source?: string; original_name?: string}}>,
   posed: boolean,
 ): number {
+  const normalized = name.replace(/\.png$/i, '.jpg');
+  const stem = name.replace(/\.[^.]+$/, '');
   if (posed) {
     const original = frames.findIndex(frame =>
-      frame.metadata?.source === 'posed' && frame.metadata.original_name === name);
+      frame.metadata?.source === 'posed' && (
+        frame.metadata.original_name === name ||
+        frame.metadata.original_name === normalized ||
+        frame.metadata.original_name?.replace(/\.[^.]+$/, '') === stem
+      ));
     if (original >= 0) return original;
   }
-  return frames.findIndex((frame, index) =>
-    name === `${String(index).padStart(4, '0')}-${frame.id}.jpg`);
+  return frames.findIndex((frame, index) => {
+    const expected = `${String(index).padStart(4, '0')}-${frame.id}.jpg`;
+    return name === expected || normalized === expected;
+  });
 }
 
 export function jobForLink<T extends {id: string}>(jobs: readonly T[], requested: string | null): T | null {
