@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatDeletedProjectMeta, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -15,7 +15,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!;
 const drafts = new ReconstructionDrafts();
 const compactScreen = window.matchMedia('(max-width:760px)');
 const initialProject=new URLSearchParams(location.search).get('p');
-let sessions:Session[] = [], selected:Session|null = null, job:Job|null = null;
+let sessions:Session[] = [], deletedSessions:Session[] = [], selected:Session|null = null, job:Job|null = null;
 let health:any = null, busy = false, polling = false, menuOpen = false, inspectorOpen = false, page = 0;
 let cameraStream:MediaStream|null = null, captureTimer = 0, capturing = false, takingFrame = false;
 let sensor:any = null, sensorEnabled = false, navigationRequest = 0;
@@ -39,11 +39,20 @@ async function api<T=any>(path:string,init:RequestInit={}):Promise<T>{
   if(!response.ok) throw new ApiError(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail??data),response.status);
   return data;
 }
-function toast(message:string,error=false){
+function toast(message:string,error=false,actionOption?:{label:string;onClick:()=>void}){
   document.querySelector('.toast')?.remove();
   const element = document.createElement('div');
-  element.className='toast'+(error?' error':'');element.setAttribute('role','status');element.textContent=message;
-  document.body.append(element);setTimeout(()=>element.remove(),6000);
+  element.className='toast'+(error?' error':'');element.setAttribute('role','status');
+  const text=document.createElement('span');text.textContent=message;element.append(text);
+  let timer=0;
+  const dismiss=()=>{clearTimeout(timer);element.remove();};
+  if(actionOption){
+    const button=document.createElement('button');
+    button.type='button';button.className='toast-action';button.textContent=actionOption.label;
+    button.onclick=()=>{dismiss();actionOption.onClick();};
+    element.append(button);
+  }
+  document.body.append(element);timer=window.setTimeout(dismiss,actionOption?10000:6000);
 }
 async function action(fn:()=>Promise<void>){
   if(busy||takingFrame)return;
@@ -91,7 +100,7 @@ function render(){
       <button class="button primary rail-new" id="new" ${busy?'disabled':''}>${icon('plus')}新建采集</button>
       <div class="rail-label">最近项目 <span>${sessions.length}</span></div>
       <nav class="project-list">${sessions.length?sessions.map(sidebarProject).join(''):'<p class="rail-empty">还没有项目<br>先导入一组照片试试</p>'}</nav>
-      <div class="rail-footer"><button class="rail-link" id="samples">${icon('aperture')}示例项目 ${icon('chevron-right')}</button><div class="storage-note">${icon('folder-open')}照片和模型保存在本机</div></div>
+      <div class="rail-footer"><button class="rail-link" id="samples">${icon('aperture')}示例项目 ${icon('chevron-right')}</button>${deletedSessions.length?`<button class="rail-link" id="recently-deleted">${icon('rotate-ccw')}最近移除 <b>${deletedSessions.length}</b></button>`:''}<div class="storage-note">${icon('folder-open')}照片和模型保存在本机</div></div>
     </aside>
     ${selected?projectView():libraryView(ready)}
     <div class="statusbar"><span>${icon('cpu')}${health?.brush_available?'本地 GPU 可用':'本地 CPU'}<span class="status-separator"></span>${selected?(selected.kind==='fixture'?'校准示例':'照片重建'):'Web Scan 0.1'}</span><span>${busy?'正在处理…':capturing?'正在采集':selected?`${selected.frames?.length??0} 张照片`:`${ready} 个模型已完成`}</span></div>
@@ -133,7 +142,7 @@ function sidebarProject(s:Session){return `<button class="project-item ${s.id===
 function libraryView(ready:number){
   const pages=Math.max(1,Math.ceil(sessions.length/6));page=Math.min(page,pages-1);
   const visible=sessions.slice(page*6,page*6+6);
-  return `<main class="library-view"><div class="library-toolbar"><div><h2>项目</h2><p>${sessions.length} 个采集，${ready} 个模型已完成</p></div><button class="button secondary" id="sample-entry">${icon('aperture')}打开示例</button></div>
+  return `<main class="library-view"><div class="library-toolbar"><div><h2>项目</h2><p>${sessions.length} 个采集，${ready} 个模型已完成</p></div><div class="library-actions">${deletedSessions.length?`<button class="button secondary" id="library-deleted">${icon('rotate-ccw')}最近移除 (${deletedSessions.length})</button>`:''}<button class="button secondary" id="sample-entry">${icon('aperture')}打开示例</button></div></div>
     ${visible.length?`<div class="project-grid">${visible.map(card).join('')}</div>`:`<div class="library-empty"><div class="empty-mark">${icon('scan')}</div><h2>从一组照片开始</h2><p>导入同一个物体或房间的多视角照片，<br>在这里重建、查看和导出模型。</p><button class="button primary" id="empty-new">${icon('plus')}新建采集</button><button class="text-button" id="empty-sample">先试试示例项目</button></div>`}
     <div class="pagination"><span role="status">${health?.worker_running===false?'重建进程未运行，已有模型可查看和下载':'照片、模型和任务都保留在本地'}</span><div><button class="icon-button" id="previous-page" aria-label="上一页" ${page===0?'disabled':''}>${icon('chevron-left')}</button><span>${page+1} / ${pages}</span><button class="icon-button" id="next-page" aria-label="下一页" ${page===pages-1?'disabled':''}>${icon('chevron-right')}</button></div></div>
   </main>`;
@@ -184,7 +193,36 @@ function confirmDeleteProject(){
   if(!selected||active(job)||busy||capturing)return;const sid=selected.id;
   const root=dialog('删除项目',`<p class="dialog-intro">确定删除“${esc(selected.name)}”吗？项目会从列表隐藏，本地照片和模型保留。</p><div class="dialog-actions"><button class="button secondary" id="keep-project">保留项目</button><button class="button danger" id="confirm-delete">删除项目</button></div>`,'small-dialog');
   root.querySelector('#keep-project')!.addEventListener('click',closeDialog);
-  root.querySelector('#confirm-delete')!.addEventListener('click',()=>void action(async()=>{await api(`/sessions/${sid}`,{method:'DELETE'});selected=null;job=null;setProjectUrl(null);await refreshList();}));
+  root.querySelector('#confirm-delete')!.addEventListener('click',()=>void action(async()=>{const deletedName=selected!.name;await api(`/sessions/${sid}`,{method:'DELETE'});selected=null;job=null;setProjectUrl(null);await refreshList();toast(`已移除“${deletedName}”`,false,{label:'撤销',onClick:()=>void restoreProject(sid)});}));
+}
+async function restoreProject(sid:string){
+  await action(async()=>{
+    stopCamera();toggleRail(false);toggleInspector(false);
+    const restored=await api<Session>(`/sessions/${sid}/restore`,{method:'POST'});
+    selected=restored;
+    job=jobForLink(restored.jobs??[],null);
+    setProjectUrl(restored.id,job?.id);
+    await refreshList();
+    toast(`已恢复“${restored.name}”`);
+  });
+}
+async function showRecentlyDeleted(){
+  const root=dialog('最近移除','<p class="dialog-intro" role="status">正在读取最近移除的项目…</p>','small-dialog');
+  const el=root.querySelector('dialog')!;
+  try{
+    const list=await api<Session[]>('/sessions/deleted');
+    deletedSessions=list;
+    if(!el.isConnected||!el.open)return;
+    el.querySelector('.dialog-body')!.innerHTML=list.length
+      ?`<p class="dialog-intro">移除的项目会保留本地照片和模型。选择项目即可恢复到列表并继续使用。</p><div class="deleted-list">${list.map(s=>`<div class="deleted-item"><div class="deleted-item-info"><strong>${esc(s.name)}</strong><small>${esc(formatDeletedProjectMeta(s.frame_count??0,date(s.created),s.job?.status==='succeeded'?s.job.report?.gaussians:undefined))}</small></div><button type="button" class="button secondary" data-restore-session="${esc(s.id)}">${icon('rotate-ccw')}恢复项目</button></div>`).join('')}</div>`
+      :'<p class="dialog-intro">当前没有最近移除的项目。</p>';
+    createIcons({icons});
+    el.querySelectorAll<HTMLButtonElement>('[data-restore-session]').forEach(button=>{
+      button.onclick=()=>void restoreProject(button.dataset.restoreSession!);
+    });
+  }catch(error){
+    if(el.isConnected)el.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">无法读取最近移除列表：${esc((error as Error).message)}</p>`;
+  }
 }
 function stageView(){
   const s=selected!;
@@ -245,6 +283,7 @@ function bind(){
   for(const id of ['help','view-help','capture-guide'])on(id,showGuide);
   on('quality-report',showQualityReport);on('history',()=>void showHistory());
   for(const id of ['samples','sample-entry','empty-sample'])on(id,showSamples);
+  for(const id of ['recently-deleted','library-deleted'])on(id,()=>void showRecentlyDeleted());
   document.querySelectorAll<HTMLElement>('[data-session]').forEach(el=>el.onclick=()=>void openSession(el.dataset.session!));
   document.querySelectorAll<HTMLElement>('[data-photo]').forEach(el=>el.onclick=()=>showPhoto(Number(el.dataset.photo)));
   on('previous-page',()=>{page--;render();});on('next-page',()=>{page++;render();});
@@ -258,7 +297,10 @@ function bind(){
 }
 function setProjectUrl(id:string|null,jid?:string){const next=id?`${location.pathname}?p=${id}${jid?`&j=${jid}`:''}`:location.pathname;if(location.pathname+location.search!==next)history.pushState(null,'',next);}
 window.addEventListener('popstate',()=>{const id=new URLSearchParams(location.search).get('p');if(id&&/^[a-f0-9]{32}$/.test(id))void openSession(id,false);else goLibrary(false);});
-async function refreshList(){sessions=await api('/sessions');}
+async function refreshList(){
+  const [activeList,removedList]=await Promise.all([api<Session[]>('/sessions'),api<Session[]>('/sessions/deleted')]);
+  sessions=activeList;deletedSessions=removedList;
+}
 async function openSession(id:string,updateUrl=true){
   if(busy||takingFrame)return;
   closeDialog();stopCamera();toggleRail(false);toggleInspector(false);

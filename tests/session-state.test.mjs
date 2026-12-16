@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatDeletedProjectMeta } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,8 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('formatDeletedProjectMeta formats counts, date, and optional gaussian count', () => {
+  assert.equal(formatDeletedProjectMeta(1, '12月16日'), '1 张照片 · 12月16日');
+  assert.equal(formatDeletedProjectMeta(14, '12月16日', 13994), '14 张照片 · 12月16日 · 13,994 个高斯');
+  assert.equal(formatDeletedProjectMeta(3, '12月16日', null), '3 张照片 · 12月16日');
+});
