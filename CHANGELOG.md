@@ -2,6 +2,16 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-15
+
+### 扩展 COLMAP 匹配与建图线程数及 BA 多线程门槛
+
+保持 CPU SIFT 提取为 4 线程不变，将匹配与增量建图线程数调整为 `min(8, max(4, os.cpu_count() or 4))`，并将全局 BA CPU 多线程残差门槛 `ba_min_num_residuals_for_cpu_multi_threading` 降至 10,000。Apple M5 上三场景各四次 ABBA 实拍冷启动对照中，全部照片均完整定位（pipes 14/14、office 26/26、TUM desk 96/96）；匹配耗时分别缩短 12.1%、7.7%、16.5%，完整 SfM 平均分别从 5.90 / 9.13 / 49.15 秒降至 5.77 / 8.83 / 44.53 秒（TUM desk 节省 4.63 秒、端到端缩短 4.49 秒）。TUM 96 帧运动捕捉位置 RMSE 均值由 2.422 降至 2.394 cm，3,000 步 / 512 长边 Brush 融合训练的原始域留出均值在 pipes / office / desk 分别变化 +0.327 / −0.063 / +0.187 dB（SSIM +0.00181 / +0.00002 / +0.00275），未见画质退化。代价是匹配阶段峰值 memory footprint 在 pipes / office / desk 分别增加约 449 / 69 / 549 MiB，且小场景 SIFT 提取仍占 64%–71%。[实测、截图与配置](docs/SFM-MATCH-MAP-THREADS.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/tree/v0.3.0)
+
+### 放弃全局 BA 冗余点裁剪
+
+在增量映射中启用 COLMAP 3.13.0 `ba_global_ignore_redundant_points3D=True` 并配合 BA 多线程门槛 10,000，完成三场景各四次 ABBA 实拍对照与 3,000 步 / 512 长边 Brush 训练。TUM desk 完整 SfM 从 47.77 降至 40.48 秒，但 office 两组原始域留出 PSNR 分别下降 0.495 dB 与 1.784 dB（SSIM −0.00169 / −0.01236），独立内参焦距下界由 792–796 px 偏低至 782–783 px，pipes 完整 SfM 均值反由 5.96 增至 6.32 秒。未接入默认流程，保留实验证据。[对照数据与截图](docs/BA-PRUNE.md) · [COLMAP 增量选项](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
 ## 2026-12-09
 
 ### 桌面末端补拍对照

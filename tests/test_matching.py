@@ -3,7 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from webscan.reconstruction import match_images
+from contextlib import nullcontext
+
+from webscan.reconstruction import _map_scene, match_images, match_map_threads
 
 
 class Options:
@@ -26,7 +28,10 @@ def test_exhaustive_matching_keeps_project_verification_settings(monkeypatch):
     assert match_images("database.db") == {"mode": "exhaustive", "ransac_seed": 42}
     name, args = calls.pop()
     assert name == "exhaustive"
-    assert args["matching_options"] == {"num_threads": 4, "guided_matching": True}
+    assert args["matching_options"] == {
+        "num_threads": match_map_threads(),
+        "guided_matching": True,
+    }
     assert args["verification_options"] == {"ransac": {"random_seed": 42}}
 
 
@@ -40,7 +45,7 @@ def test_sequential_matching_uses_bounded_ordered_pairing(monkeypatch):
         "overlap": 7,
         "quadratic_overlap": True,
         "loop_detection": False,
-        "num_threads": 4,
+        "num_threads": match_map_threads(),
     }
     assert result == {
         "mode": "sequential",
@@ -58,3 +63,42 @@ def test_matching_mode_rejects_unsupported_or_unbounded_values_before_native_imp
     monkeypatch.setitem(sys.modules, "pycolmap", None)
     with pytest.raises(ValueError):
         match_images("database.db", mode=mode, sequential_overlap=overlap)
+
+
+@pytest.mark.parametrize("cpus, expected", [(None, 4), (2, 4), (4, 4), (8, 8), (10, 8), (16, 8)])
+def test_match_map_threads_bounds_concurrency(monkeypatch, cpus, expected):
+    monkeypatch.setattr("webscan.reconstruction.os.cpu_count", lambda: cpus)
+    assert match_map_threads() == expected
+
+
+def test_map_scene_keeps_4_extract_threads_and_scales_match_map_threads(monkeypatch, tmp_path):
+    extract_calls = []
+    match_calls = []
+    map_calls = []
+    fake_colmap = SimpleNamespace(
+        CameraMode=SimpleNamespace(AUTO="auto", SINGLE="single"),
+        Device=SimpleNamespace(cpu="cpu"),
+        Database=SimpleNamespace(open=lambda *_a, **_kw: nullcontext()),
+        import_images=lambda **_kw: None,
+        extract_features=lambda **kwargs: extract_calls.append(kwargs),
+        match_exhaustive=lambda **kwargs: match_calls.append(kwargs),
+        incremental_mapping=lambda **kwargs: (map_calls.append(kwargs), {})[1],
+    )
+    monkeypatch.setitem(sys.modules, "pycolmap", fake_colmap)
+    monkeypatch.setattr("webscan.reconstruction.os.cpu_count", lambda: 10)
+    _map_scene(
+        tmp_path,
+        tmp_path / "work",
+        lambda *_a: None,
+        ["a.jpg", "b.jpg", "c.jpg"],
+        camera_mode="auto",
+        matching_mode="exhaustive",
+        sequential_overlap=10,
+    )
+    assert extract_calls[0]["extraction_options"]["num_threads"] == 4
+    assert match_calls[0]["matching_options"]["num_threads"] == 8
+    assert map_calls[0]["options"] == {
+        "num_threads": 8,
+        "min_model_size": 3,
+        "ba_min_num_residuals_for_cpu_multi_threading": 10000,
+    }

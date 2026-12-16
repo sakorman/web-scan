@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import time
@@ -38,6 +39,11 @@ def camera_model_for_mode(camera_mode):
     raise ValueError(f"不支持的相机模式：{camera_mode}")
 
 
+def match_map_threads():
+    """Use up to 8 CPU threads for matching/mapping without inflating SIFT pyramid memory."""
+    return min(8, max(4, os.cpu_count() or 4))
+
+
 def match_images(database, *, mode="exhaustive", sequential_overlap=10):
     """Run the chosen COLMAP pairing strategy with the project's fixed checks.
 
@@ -54,7 +60,8 @@ def match_images(database, *, mode="exhaustive", sequential_overlap=10):
 
     import pycolmap
 
-    matching_options = {"num_threads": 4, "guided_matching": True}
+    threads = match_map_threads()
+    matching_options = {"num_threads": threads, "guided_matching": True}
     verification_options = {"ransac": {"random_seed": 42}}
     if mode == "exhaustive":
         pycolmap.match_exhaustive(
@@ -69,7 +76,7 @@ def match_images(database, *, mode="exhaustive", sequential_overlap=10):
             overlap=sequential_overlap,
             quadratic_overlap=True,
             loop_detection=False,
-            num_threads=4,
+            num_threads=threads,
         )
         pycolmap.match_sequential(
             database_path=database,
@@ -520,7 +527,11 @@ def _map_scene(
         database_path=db,
         image_path=images,
         output_path=sparse,
-        options={"num_threads": 4, "min_model_size": 3},
+        options={
+            "num_threads": match_map_threads(),
+            "min_model_size": 3,
+            "ba_min_num_residuals_for_cpu_multi_threading": 10000,
+        },
     )
     if not maps:
         return {

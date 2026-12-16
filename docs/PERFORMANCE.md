@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 匹配与建图线程扩展及 BA 多线程门槛 · 2026-12-15
+
+保持 CPU SIFT 提取为 4 线程（避免图像金字塔带来的额外内存增长），将 COLMAP 匹配与增量建图线程数调至 `min(8, max(4, os.cpu_count() or 4))`，并将 `ba_min_num_residuals_for_cpu_multi_threading` 设为 10,000。Apple M5 上三场景各四次 ABBA 冷启动实测中，TUM desk（96 帧）完整 SfM 均值由 49.15 秒降至 44.53 秒（−9.4%），office / pipes 由 9.13 / 5.90 秒降至 8.83 / 5.77 秒，3,000 步 / 512 长边 Brush 训练端到端分别缩短 4.49 / 0.18 / 0.33 秒；代价为进程峰值 footprint 增加约 69–549 MiB（最高 4.20 GiB）。另行对照的 `ba_global_ignore_redundant_points3D=True` 虽把 TUM desk SfM 缩至 40.48 秒，但导致 office 原始域留出 PSNR 下降 0.495–1.784 dB，已放弃。[线程实测](SFM-MATCH-MAP-THREADS.md) · [BA 裁剪放弃记录](BA-PRUNE.md)
+
 ## 同镜头重试复用特征 · 2026-11-27
 
 office 在同一次任务改用共享内参时复用 SIFT。固定种子同镜头阶段节省 6.26 秒，包含全部 SfM 阶段的受益范围取决于是否触发重试。[测量口径与对照](RETRY-FEATURES.md)
