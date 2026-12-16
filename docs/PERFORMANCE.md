@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 中间全局 BA 容差 `5e-5` 叠加末轮精确平差 · 2026-12-16
+
+在 Round 2 线程配置（SIFT 提取 `4` 线程、匹配/建图 `8` 线程、BA 多线程门槛 `10,000`）基础上，将增量建图 `ba_global_function_tolerance` 设为 `5e-5`，并在 `estimate_scene` 选定最终模型后追加单次 `pycolmap.bundle_adjustment(function_tolerance=0.0, max_num_iterations=50)` 精确收口。三场景各四次 ABBA 冷启动实测中：`TUM desk`（96 帧）完整 SfM 均值由 `45.33 s` 降至 `39.55 s`（`−5.78 s`, `−12.8%`），`office` 与 `pipes` 由 `8.92 / 5.77 s` 略降至 `8.85 / 5.74 s`；峰值 RSS 与基线基本持平（`TUM desk` `2,419 → 2,484 MiB`），三场景全部完整定位且 512 原始域 3DGS 留出均值均无退化。此前对照过的全局裁剪、固定 `1.2` 比例、关闭引导匹配、不收口 `1e-4` 容差及限制重三角化轮数 `2` 均因稀疏场景焦距、注册率或留出 SSIM 退化而放弃。[实测与截图](BA-TOLERANCE-POLISH.md)
+
 ## 匹配与建图线程扩展及 BA 多线程门槛 · 2026-12-15
 
 保持 CPU SIFT 提取为 4 线程（避免图像金字塔带来的额外内存增长），将 COLMAP 匹配与增量建图线程数调至 `min(8, max(4, os.cpu_count() or 4))`，并将 `ba_min_num_residuals_for_cpu_multi_threading` 设为 10,000。Apple M5 上三场景各四次 ABBA 冷启动实测中，TUM desk（96 帧）完整 SfM 均值由 49.15 秒降至 44.53 秒（−9.4%），office / pipes 由 9.13 / 5.90 秒降至 8.83 / 5.77 秒，3,000 步 / 512 长边 Brush 训练端到端分别缩短 4.49 / 0.18 / 0.33 秒；代价为进程峰值 footprint 增加约 69–549 MiB（最高 4.20 GiB）。另行对照的 `ba_global_ignore_redundant_points3D=True` 虽把 TUM desk SfM 缩至 40.48 秒，但导致 office 原始域留出 PSNR 下降 0.495–1.784 dB，已放弃。[线程实测](SFM-MATCH-MAP-THREADS.md) · [BA 裁剪放弃记录](BA-PRUNE.md)

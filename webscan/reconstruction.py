@@ -44,6 +44,19 @@ def match_map_threads():
     return min(8, max(4, os.cpu_count() or 4))
 
 
+def _polish_global_bundle(reconstruction):
+    """Run one final exact global BA pass after relaxed intermediate stops."""
+    import pycolmap
+
+    ba_options = pycolmap.BundleAdjustmentOptions()
+    ba_options.print_summary = False
+    ba_options.min_num_residuals_for_cpu_multi_threading = 10000
+    ba_options.solver_options.function_tolerance = 0.0
+    ba_options.solver_options.max_num_iterations = 50
+    ba_options.solver_options.num_threads = match_map_threads()
+    pycolmap.bundle_adjustment(reconstruction, ba_options)
+
+
 def match_images(database, *, mode="exhaustive", sequential_overlap=10):
     """Run the chosen COLMAP pairing strategy with the project's fixed checks.
 
@@ -531,6 +544,8 @@ def _map_scene(
             "num_threads": match_map_threads(),
             "min_model_size": 3,
             "ba_min_num_residuals_for_cpu_multi_threading": 10000,
+            # Stop intermediate global BA rounds at 5e-5; estimate_scene polishes the winner.
+            "ba_global_function_tolerance": 5e-5,
         },
     )
     if not maps:
@@ -650,6 +665,8 @@ def estimate_scene(
         raise RuntimeError(
             f"仅 {best.num_reg_images()}/{total} 张照片成功定位；请补拍相邻视角。"
         )
+    _polish_global_bundle(best)
+    polished_error = best.compute_mean_reprojection_error()
     chosen = work / "chosen"
     chosen.mkdir(exist_ok=True)
     best.write(chosen)
@@ -728,7 +745,7 @@ def estimate_scene(
         "matching_seed": selected["matching"]["ransac_seed"],
         "matching": selected["matching"],
         "sparse_points": summary["sparse_points"],
-        "reprojection_error": summary["reprojection_error"],
+        "reprojection_error": polished_error,
         "unregistered_images": summary["unregistered_images"],
         "sparse_view_coverage": coverage,
         "view_reprojection_coverage": reprojection,

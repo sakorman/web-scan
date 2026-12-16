@@ -2,6 +2,48 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-16
+
+### 增量阶段采用 `5e-5` 全局 BA 容差并在末轮精确平差收口
+
+针对稠密序列增量阶段多次重复触发全局 BA 占去建图约 `75%` 耗时的问题，保持 SIFT 提取 `4` 线程、匹配/建图 `8` 线程与 `guided_matching=True`，在 `incremental_mapping` 中设置 `ba_global_function_tolerance=5e-5` 加快中间全局平差早停，并在 `estimate_scene` 选定最终模型后追加单次 `pycolmap.bundle_adjustment(function_tolerance=0.0, max_num_iterations=50)` 精确收口。Apple M5 三场景各四次 ABBA 冷启动实测中：全部视角完整定位（`pipes 14/14`、`office 26/26`、`TUM desk 96/96`），`TUM desk` 完整 SfM 均值由 `45.33` 降至 `39.55 s`（`−5.78 s` / `−12.8%`，端到端由 `69.66` 降至 `64.20 s`），`office` / `pipes` 保持 `8.92 → 8.85 s` 与 `5.77 → 5.74 s`；`pipes` 焦距与基线最大差仅 `0.054 px`，`TUM` 轨迹中心 RMSE `2.438 → 2.441 cm`、旋转中位从 `1.321°` 改善至 `1.305°`。3,000 步 / 512 长边 Brush 融合训练原始域留出双轮均值在 `pipes` / `office` / `TUM desk` 分别为 `+0.420 / +0.774 / +0.136 dB`（SSIM `+0.00022 / +0.00496 / +0.00126`），峰值 RSS 无明显增长（`TUM 2,419 → 2,484 MiB`）。局限是提速主要体现在多帧序列，小场景仍受限于 CPU SIFT 提取。[实测与截图](docs/BA-TOLERANCE-POLISH.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h) · [上轮提交](https://github.com/sakorman/web-scan/commit/28e3ffe)
+
+### 补充否定 1024 精细档原版损失零噪声两阶段热启动
+
+接续上轮两阶段试验，改由 `512px` 原版 `brush_app`（2,000 步）接 `--lr-mean 1e-5 --mean-noise-weight 0` 的 `1024px` 微调（3,000 步）。虽然总耗时缩至 `109.17 / 110.13 / 96.58 s` 且 `office` 提升 `+0.569 dB / +0.00752 SSIM`，但 `pipes`（`−1.396 dB / −0.01989 SSIM`）与 `TUM desk`（`−0.470 dB / −0.00312 SSIM`）均退化，确认两阶段热启动路线暂不可行。[对照更新](docs/PROGRESSIVE-1024.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/tree/v0.3.0)
+
+### 放弃降低全局 BA 重三角化迭代上限 `ba_global_max_refinements=2`
+
+保持 `ba_global_function_tolerance=0.0` 与 Round 2 线程设置，仅将 `ba_global_max_refinements` 从 `5` 降至 `2`，完成三场景各四次 ABBA 冷启动与 512 原始域 3DGS 对照。`TUM desk` 完整 SfM 均值由 `44.29` 降至 `41.53 s`（`−2.76 s`）、轨迹 RMSE 持平（`2.417 cm`），但 `TUM desk` 两组 512 留出微降（`−0.057 / −0.158 dB`、`−0.00167 / −0.00131 SSIM`），`pipes` 与 `office` 无提速且 `pipes` 两组均出现留出下降（`−1.821 / −0.856 dB`、`−0.01076 / −0.01001 SSIM`）。不采用为默认值。[对照数据](docs/BA-MAX-REFINEMENTS.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
+### 放弃提高 Brush 尺度正则 `--scale-loss-weight 1e-6`
+
+在固定 Round 2 位姿（512 长边 / 3,000 步）上筛查 `--scale-loss-weight`（`1e-7`、`1e-6`、`1e-5` 对比默认 `1e-8`），随后对 `1e-6` 做三场景各四次 ABBA 复核。`office` 两对 PSNR 稳定提高（`+1.204 / +0.209 dB`），`TUM desk` 与基线持平（`+0.008 / −0.067 dB`），但 `pipes` 两对留出 SSIM 全部下降（`−0.00445 / −0.01062`），强尺度惩罚削弱了墙面与局部结构覆盖度，不采用为默认值。[对照与截图](docs/SCALE-LOSS-20261216.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 验证全局 BA 早停叠加末轮精确平差
+
+针对上轮 `pipes` 焦距漂移，在 `ba_global_function_tolerance=1e-4` 建图后增加单次 `pycolmap.bundle_adjustment(function_tolerance=0.0, max_num_iterations=50)` 做三场景 ABBA。`pipes` 焦距恢复至 `[840.3, 922.1]` 且 512 原始域留出提高 `+1.490 / +2.252 dB`；`TUM desk` 完整 SfM 从 `43.94` 降至 `37.43 s`（`−14.8%`）、旋转中位降至 `1.298°`，但中心 RMSE `2.394 → 2.424 cm`；且 `office` 两对在 `DSC_0219` 出现前景斜向拉丝致 PSNR 下降 `1.218 / 0.466 dB`（SSIM `−0.00533 / +0.00417`）。暂不接入默认，转入抑制前景条状飘浮物试验。[对照与截图](docs/BA-TOLERANCE.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
+### 放弃全局调整 COLMAP 全局 BA 收敛容差 `1e-4`
+
+在 Round 2 基线（8 线程匹配/建图、BA 门槛 10,000）基础上，仅将 `ba_global_function_tolerance` 由 `0.0` 设为 `1e-4`（局部 BA 容差保持 `0.0`），完成三场景各四次冷启动 ABBA 与 512 原始域 3DGS 对照。`TUM desk` 增量建图均值由 `23.46` 降至 `17.03 s`（完整 SfM `43.27 → 37.50 s`，节省 `5.78 s`），`TUM` 与 `office` 四组配对 PSNR/SSIM 均微增（`office +0.137 / +1.142 dB`，`TUM +0.152 / +0.078 dB`）；但 14 照 `pipes` 外围焦距偏移 `0.64–0.67 px`，两组配对均出现原始域留出退化（`−0.470 / −0.862 dB`，SSIM `−0.01095 / −0.00526`）。不采用为通用默认值。[对照数据与分析](docs/BA-TOLERANCE.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
+### 放弃全局关闭 COLMAP 引导匹配
+
+在 Round 2（8 线程匹配/建图、BA 门槛 10,000）基础上对照关闭 `guided_matching`（`True → False`）。虽然 96 帧 `TUM desk` 匹配与建图分别由 `12.59 / 24.60 s` 降至 `5.60 / 11.63 s`（完整 SfM `44.32 → 24.19 s`），但稀疏点由 `16,345` 减至 `10,828`、中心误差 `2.3963 → 2.4634 cm`；且宽基线 `pipes` 两轮均稳定性从 `14/14` 掉至 `11/14`（漏掉 `DSC_0637/0646/0647`、稀疏点 `1,961 → 909`），`office` 稀疏点也从 `2,520` 减至 `1,556`。默认继续保留 `guided_matching=True`。[对照数据与分析](docs/GUIDED-MATCHING.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃 1024 精细档两阶段渐进训练
+
+在固定 Round 2 SfM 上验证 `512px brush_app_fused` 粗训练转 Nerfstudio `ply_file_path` 热启动 `1024px brush_app`（两阶段均保持 `--eval-split-every 8` 隔离留出视角）。虽然 `prog_reset_2500_2500` 将 `pipes` / `office` 训练从 `200.08 / 197.41 s` 缩至 `90.29 / 91.24 s`（约 `2.2×`）并消除 `office DSC_0242` 前景飘浮物（`+0.886 dB / +0.00826 SSIM`），但 `pipes DSC_0642` 绿地产生整体色偏使 SSIM 微降 `0.00034`，且在 96 帧 `TUM desk` 上退化 `−0.361 dB / −0.00378 SSIM`；延长 Stage 2 至 3,000 步的 `prog_reset_2500_3000` 与 `--start-iter 3000` 续训分别在 `pipes` 退化 `−0.882 dB` 与 `−1.157 dB`。三套配置均未达到跨场景无退化标准，不接入默认流程。[对照数据与截图](docs/PROGRESSIVE-1024.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/tree/v0.3.0)
+
+### 验证多视图深度初始化与 1024 档增密参数
+
+在固定 Round 2 SfM 位姿上单独验证 `webscan/dense_init.py`（Depth Anything V2 Small + Huber 逆深度对齐 + `>=2` 视角 6% 深度/0.14 颜色一致性校验，排除留出视角，追加 10,000 点）及 1024 档纯参数 `grad 3e-5 + sh 40`。512 长边 / 3,000 步 ABBA 对照中，`office` 留出提升 `+0.449 / +0.643 dB`（SSIM `+0.01496 / +0.02754`），`TUM desk` 提升 `+0.316 / +0.237 dB`（SSIM `+0.00739 / +0.00950`），但 `pipes` 为 `−0.787 / +3.365 dB`，且高斯数膨大至基线的 `3.9×–4.3×`、训练导出接近翻倍。在 `6,000` 步 / `1024` 长边默认精细档上，`dense_init` 使 `office` 提升 `+0.992 dB / +0.00799 SSIM`，但 `pipes` `DSC_0642` 橙墙出现暗斑并使 SSIM 下降 `0.01336`，且触及 `150,000` 上限、总耗时增至 `227.6–230.7 s`（基线 `190.6–194.6 s`）；`grad3e5_sh40` 同样使 `pipes` SSIM 下降 `0.00834`。两项均暂不设为默认。[对照数据与截图](docs/DENSE-INIT.md) · [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)
+
+### 放弃提高全局 BA 触发比例
+
+保持 Round 2 的 8 线程匹配/建图与 BA 多线程门槛 10,000，仅将 COLMAP `ba_global_frames_ratio` 与 `ba_global_points_ratio` 从 `1.1` 提高至 `1.2`（不裁剪三维点）。TUM desk 完整 SfM 均值由 `44.23 s` 降至 `38.31 s`，但三场景共 6 组配对的 512 原始域留出 SSIM 全部下降（`pipes` 两对 PSNR 分别下降 `0.911 / 1.315 dB`，SSIM 下降 `0.00718 / 0.01126`；`office` 下降 `0.00355 / 0.00704` SSIM），未接入默认流程，保留实验证据。[对照数据与截图](docs/BA-RATIO.md) · [COLMAP 增量管线](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
 ## 2026-12-15
 
 ### 扩展 COLMAP 匹配与建图线程数及 BA 多线程门槛
@@ -18,39 +60,7 @@
 
 固定相机和初始点后，补 7 张让末帧提高 2.16 dB，13 个留出机位平均下降 0.088 dB。改为只补最近 1 张，末帧提高 2.34 dB，平均提高 0.242 dB，模型增加约 106 KB。仅 6 个机位提高，暂缓调整默认采集策略，下一步换种子复测。[实测和截图](docs/DESK-TAIL.md) · [CoMapGS](https://youngkyoonjang.github.io/projects/comapgs/) · [COLMAP](https://github.com/colmap/colmap/tree/3.13.0) · [上轮提交](https://github.com/sakorman/web-scan/commit/b0abf3799ae8e9caedb49028cbb4c158b1e70f20)
 
-### 失效书签和重建进程停止时仍可查看项目
-
-打开已失效的项目链接会提示并返回列表，刷新后仍可浏览。健康检查报告重建进程停止时，首页单独提示，继续显示可读取的历史项目。Chrome 已核对数量、模型预览和下载。[复测记录](docs/QA.md#首页项目列表与失效书签)
-
-### 连续检查照片时保留缩放和键盘焦点
-
-翻页时在同一窗口切换照片，保留实际大小或适应窗口。连续按回车可沿同一方向翻页，到达首尾时焦点转向可用按钮。Chrome 已验证两种窗口宽度。[复测记录](docs/QA.md#照片翻页的缩放和焦点)
-
-### 从质量报告打开对应原片
-
-报告沿用查看器的拍摄视角判断。管道房可以直接对照选中机位，薄荷环缺少对应信息时可打开采集相册。Chrome 已验证两条路径和加载中的切换。[复测记录](docs/QA.md#质量报告的原片入口)
-
-### 混合尺寸照片在首次重建报错后可继续补图
-
-工作台在冻结采集前校验同镜头设置。Chrome 实测 12 张横竖混合照片触发尺寸提示后可补第 13 张，切换自动镜头后首次任务成功排队。[复测记录](docs/QA.md#混合尺寸照片首次提交重建)
-
-### 历史链接和取消重建后的模型选择
-
-指定版本失效时，工作台提示从历史结果选择，避免下载另一版模型。取消重建后也可从采集页打开之前的结果。Chrome 已核对桌面和手机宽度下的版本切换及 PLY、splat 下载地址。[验证记录](docs/QA.md#历史模型链接与取消后的版本选择)
-
 ## 2026-12-08
-
-### CPU 训练按配置留出评估照片
-
-修复 CPU 调试训练忽略留出选项的问题。报告列出训练文件名、逐机位 PSNR 与 SSIM。实拍复测 office 为 22 张训练、4 张评分，pipes 为 12 张训练、2 张评分。评估增加一次逐留出机位渲染。历史 CPU 任务需重新按留出模式训练才能取得这些分数。[校准与实拍验证](docs/QA.md#cpu-调试训练的留出照片) · [问题 21](https://github.com/sakorman/web-scan/issues/21)
-
-### 保留 16 位灰度 PNG 的灰阶
-
-导入前按 16 位无符号范围换算到 8 位，再生成 JPEG。实测正反两张灰阶图分别保留 32、80、144、224 及反向排列，保存为两个视角；与正向同色的 8 位对照图识别为重复。已导成白图的照片需从原文件重新导入。[问题与样本生成方法](https://github.com/sakorman/web-scan/issues/14)
-
-### 同一采集提交不同任务参数时提示冲突
-
-校准示例的 120 步任务排队时，再提交 240 步曾返回原任务并提示创建成功。现在相同配置可重复提交，参数不同返回 HTTP 409；取消后可创建 240 步任务。已覆盖排队、运行及并发重复提交。[问题与复测方法](https://github.com/sakorman/web-scan/issues/17)
 
 ### 定位桌面序列误差最大的机位
 
@@ -108,13 +118,21 @@ Apple M5 串行完成 12 次 6,000 步实拍训练。融合后 pipes 从 208.19 
 
 ### 三组实拍模型完成同起点漫游转向对照
 
-六份已有模型从首张照片做相同拖动。实验位姿下，desk 键位模糊，office 窗框横档难辨，pipes 下部管件与前景混在一起。COLMAP 位姿模型保留了更多轮廓。此次只检查原地转向，后续优先验证初始化，再检查移动时的遮挡。[漫游截图与方法](docs/ORDERED-RGB-POSE.md#漫游转向对照) · [实验提交](https://github.com/sakorman/web-scan/commit/a30b3a6)
+六份已有模型从首张照片做相同拖动。实验位姿下，desk 键位模糊，office 窗框横档难辨，pipes 下部管件与前景混在一起。COLMAP 位姿模型保留了更多轮廓。此次只检查原地转向，后续优先验证初始化，再检查移动时的遮挡。[漫游截图与方法](docs/ORDERED-RGB-POSE.md#漫游转向对照) · [实验提交](https://github.com/sakorman/web-scan/commit/13829d6)
 
 ### 纯照片 Metal 位姿可训练 3DGS，轨迹精度仍低于 COLMAP
 
 加入独立单目求姿入口。启用跨帧描述子恢复后，desk、office、pipes 分别定位 24/96、17/26、6/14 张，同内参 COLMAP 三组全部定位。desk 共同 24 张的位置误差为 28.73 厘米，COLMAP 为 2.20 厘米。三组各训练两份模型，实验路线的留出 SSIM 均较低。保留为离线实验，下一步验证两视图初始化的方向和跨片段重定位。[实测、截图与复现](docs/ORDERED-RGB-POSE.md) · [纯照片基线提交](https://github.com/sakorman/web-scan/commit/ac57b9a) · [全局 SfM 论文](https://arxiv.org/abs/2407.20219v2)
 
 ## 2026-11-27
+
+### 四份模型完成同起点拖动漫游对照
+
+全量 SIFT 与局部补算的 office 模型都保留窗框轮廓，桌边与椅背仍有重影。pipes 的竖管和阀门可辨，补算模型在阀门附近出现细长斜线。每份模型从首张照片做一次相同转向。继续采用全量 SIFT。[漫游与六张留出照片评分](docs/SIFT-OCTAVE.md#按匹配内点选择细尺度补算照片) · [实拍模型提交](https://github.com/sakorman/web-scan/commit/e1ea2e4)
+
+### 照片预导入约占两组实拍定位时间的 1%
+
+office 两次导入合计 0.182 秒，完整 SfM 用时 13.581 秒；pipes 单次导入 0.061 秒，完整 SfM 用时 5.836 秒。按序导入可稳定照片 ID，保留现有流程。下一步缩小 CPU 特征提取的计时范围。[分阶段实测](docs/SIFT-OCTAVE.md#照片导入耗时) · [上一轮实拍提交](https://github.com/sakorman/web-scan/commit/ac57b9a)
 
 ### 固定相机和初始点数后，最远点选样的画质收益未能重复
 

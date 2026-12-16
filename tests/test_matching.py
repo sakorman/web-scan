@@ -5,7 +5,7 @@ import pytest
 
 from contextlib import nullcontext
 
-from webscan.reconstruction import _map_scene, match_images, match_map_threads
+from webscan.reconstruction import _map_scene, _polish_global_bundle, match_images, match_map_threads
 
 
 class Options:
@@ -101,4 +101,36 @@ def test_map_scene_keeps_4_extract_threads_and_scales_match_map_threads(monkeypa
         "num_threads": 8,
         "min_model_size": 3,
         "ba_min_num_residuals_for_cpu_multi_threading": 10000,
+        "ba_global_function_tolerance": 5e-5,
     }
+
+
+def test_polish_global_bundle_runs_tight_convergence_with_bounded_threads(monkeypatch):
+    calls = []
+
+    class FakeBAOptions:
+        def __init__(self):
+            self.print_summary = True
+            self.min_num_residuals_for_cpu_multi_threading = 50000
+            self.solver_options = SimpleNamespace(
+                function_tolerance=1e-4,
+                max_num_iterations=100,
+                num_threads=-1,
+            )
+
+    fake_colmap = SimpleNamespace(
+        BundleAdjustmentOptions=FakeBAOptions,
+        bundle_adjustment=lambda recon, opts: calls.append((recon, opts)),
+    )
+    monkeypatch.setitem(sys.modules, "pycolmap", fake_colmap)
+    monkeypatch.setattr("webscan.reconstruction.os.cpu_count", lambda: 10)
+    sentinel = object()
+    _polish_global_bundle(sentinel)
+    assert len(calls) == 1
+    recon, opts = calls[0]
+    assert recon is sentinel
+    assert opts.print_summary is False
+    assert opts.min_num_residuals_for_cpu_multi_threading == 10000
+    assert opts.solver_options.function_tolerance == 0.0
+    assert opts.solver_options.max_num_iterations == 50
+    assert opts.solver_options.num_threads == 8
