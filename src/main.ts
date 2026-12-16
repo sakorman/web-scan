@@ -20,7 +20,7 @@ let health:any = null, busy = false, polling = false, menuOpen = false, inspecto
 let cameraStream:MediaStream|null = null, captureTimer = 0, capturing = false, takingFrame = false;
 let sensor:any = null, sensorEnabled = false, navigationRequest = 0;
 let viewerCleanup:(()=>void)|null = null;
-let comparison: 'loading'|'failed'|null|(()=>void) = 'loading';
+let comparison: 'loading'|'failed'|null|((photoIndex?:number)=>void) = 'loading';
 const esc = (value:unknown) => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const icon = (name:string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const date = (n:number) => new Date(n*1000).toLocaleDateString('zh-CN',{month:'short',day:'numeric'});
@@ -110,7 +110,7 @@ function render(){
       if(!container.isConnected)return;
       comparison=open;
       updateReportComparison();
-    }).then(cleanup=>{
+    }, job.report?.evaluation_images as any).then(cleanup=>{
       if(container.isConnected){viewerCleanup=cleanup;container.querySelector('.viewer-loading')?.remove();}else cleanup();
     }).catch(error=>{
       if(!container.isConnected)return;
@@ -409,7 +409,9 @@ function showQualityReport(){
   const directionNote=directions?`<section class="detail-section"><h3>拍摄朝向</h3><p>按相机光轴两两夹角复查朝向变化。中位数 ${number(directions.median_pairwise_angle_degrees)}°，90 分位 ${number(directions.p90_pairwise_angle_degrees)}°，最大 ${number(directions.max_pairwise_angle_degrees)}°。</p>${directions.narrow_coverage?`<p>多数相机朝向接近。若目标不是平面，请补拍侧向或反向视角，避免只沿同一方向移动。</p>`:'<p>没有发现大多数相机朝向都接近的情况。该项只反映相机方向分布，不能证明每个表面均已覆盖。</p>'}</section>`:'';
   const imageDetailNote=imageDetail?(imageDetail.reason==='no_measurable_image_detail'?`<section class="detail-section"><h3>图像细节</h3><p>已定位照片几乎没有可测图像细节。请检查是否拍到纯色表面、失焦、抖动或严重曝光不足。</p><p>该项不会自动删除照片，也不能单独判定为失焦。</p></section>`:`<section class="detail-section"><h3>图像细节</h3><p>将已定位照片缩到最长边 ${number(imageDetail.max_long_edge)} 像素后，比较灰度边缘能量。中位数 ${number(imageDetail.median_detail_score)}，相对提示线 ${number(imageDetail.detail_floor)}。</p>${lowDetailViews.length?`<p>${shownLowDetailViews.map((view:any)=>`${photoLink(String(view.image_name))}（${number(view.detail_score)}）`).join('、')}${lowDetailViews.length>shownLowDetailViews.length?`，另有 ${number(lowDetailViews.length-shownLowDetailViews.length)} 张` : ''} 的图像细节明显偏低。它可能来自大面积纯色、失焦、抖动、过曝或重压缩；请结合原图决定是否补拍。</p>`:'<p>没有发现相对其它已定位照片明显缺少图像细节的视角。该项只比较本次采集内部，不能代表绝对清晰度。</p>'}</section>`):'';
   const priorityNote=priorityViews.length?`<section class="detail-section"><h3>优先复查视角</h3><p>${shownPriorityViews.map((view:any)=>`${photoLink(String(view.image_name))}（稀疏轨迹 ${number(view.observations)} · 细节 ${number(view.detail_score)}）`).join('、')}${priorityViews.length>shownPriorityViews.length?`，另有 ${number(priorityViews.length-shownPriorityViews.length)} 张` : ''} 同时出现相对稀疏支撑偏低和图像细节偏低。请先对照原图，确认后再补拍相邻过渡视角。</p><p>这是两项相对提示的交集，不会自动删图、改变相机或调整训练。</p></section>`:'';
-  const root=dialog('重建质量',`<p class="dialog-intro">${number(r.registered_images)} / ${number(r.input_images)} 张照片成功定位。定位成功也不代表所有区域都已拍全。</p>${retryNote}${coverageNote}${reprojectionNote}${spacingNote}${directionNote}${imageDetailNote}${priorityNote}<section class="detail-section"><h3>本次训练</h3><p>${number(r.steps)} 步 · ${number(r.resolution??job.config.resolution)} 像素 · ${number(r.gaussians)} 个高斯<br>训练 ${number(r.training_views)} 张，评估 ${number(r.evaluation_views)} 张${r.evaluation_mode==='all'?' · 使用全部定位照片':''}<br>网页读取完整 PLY，保留高阶颜色。</p></section>${missing.length?`<section class="detail-section"><h3>未定位照片</h3><p>${missing.map(photoLink).join('、')}</p><p>补拍这些位置与相邻画面的过渡视角，避免只在原地转动相机。</p></section>`:''}<section class="detail-section"><h3>检查画质</h3><div id="report-comparison"></div><p>漫游时检查相邻位置，未拍到的区域可能仍有空洞。</p><p>评估 PSNR ${typeof r.evaluation?.psnr==='number'?r.evaluation.psnr.toFixed(2):'—'} / SSIM ${typeof r.evaluation?.ssim==='number'?r.evaluation.ssim.toFixed(3):'—'}。${r.evaluation_mode==='all'?'本次使用全部定位照片训练，没有留出评估指标。':'评估照片参与过位姿计算；不同分辨率、不同视图集合的指标不直接比较。'}</p></section>`,'small-dialog');
+  const evalImages=Array.isArray(r.evaluation_images)?r.evaluation_images:[];
+  const evalNote=evalImages.length?`<p><strong>评估照片（${number(evalImages.length)} 张）：</strong><br>${evalImages.map((img:any)=>photoLink(typeof img==='string'?img:img.name)).join('、')}</p>`:'';
+  const root=dialog('重建质量',`<p class="dialog-intro">${number(r.registered_images)} / ${number(r.input_images)} 张照片成功定位。定位成功也不代表所有区域都已拍全。</p>${retryNote}${coverageNote}${reprojectionNote}${spacingNote}${directionNote}${imageDetailNote}${priorityNote}<section class="detail-section"><h3>本次训练</h3><p>${number(r.steps)} 步 · ${number(r.resolution??job.config.resolution)} 像素 · ${number(r.gaussians)} 个高斯<br>训练 ${number(r.training_views)} 张，评估 ${number(r.evaluation_views)} 张${r.evaluation_mode==='all'?' · 使用全部定位照片':''}<br>网页读取完整 PLY，保留高阶颜色。</p></section>${missing.length?`<section class="detail-section"><h3>未定位照片</h3><p>${missing.map(photoLink).join('、')}</p><p>补拍这些位置与相邻画面的过渡视角，避免只在原地转动相机。</p></section>`:''}<section class="detail-section"><h3>检查画质</h3><div id="report-comparison"></div><p>漫游时检查相邻位置，未拍到的区域可能仍有空洞。</p><p>评估 PSNR ${typeof r.evaluation?.psnr==='number'?r.evaluation.psnr.toFixed(2):'—'} / SSIM ${typeof r.evaluation?.ssim==='number'?r.evaluation.ssim.toFixed(3):'—'}。${r.evaluation_mode==='all'?'本次使用全部定位照片训练，没有留出评估指标。':'评估照片参与过位姿计算；不同分辨率、不同视图集合的指标不直接比较。'}</p>${evalNote}</section>`,'small-dialog');
   updateReportComparison();
   const report=root.querySelector<HTMLDialogElement>('dialog')!;
   const body=report.querySelector<HTMLElement>('.dialog-body')!;
@@ -443,11 +445,20 @@ function showPhoto(index:number,returnToReport?:()=>void){
       <button class="button secondary" id="photo-prev">${icon('chevron-left')}上一张</button>
       <button class="text-button" id="photo-size" aria-pressed="false">实际大小</button>
       <button class="text-button" id="photo-grid">${returnToReport?'返回质量报告':'全部照片'}</button>
+      ${typeof comparison==='function'?`<button class="button secondary" id="photo-compare">分屏对比</button>`:''}
       <button class="button secondary" id="photo-next">下一张${icon('chevron-right')}</button>
     </div>`,'photo-dialog',returnToReport);
   const pane=root.querySelector<HTMLElement>('.photo-large')!;
   const image=pane.querySelector('img')!;
   const size=root.querySelector<HTMLButtonElement>('#photo-size')!;
+  const compareBtn=root.querySelector<HTMLButtonElement>('#photo-compare');
+  if(compareBtn&&typeof comparison==='function'){
+    const openComparison=comparison;
+    compareBtn.onclick=()=>{
+      closeDialog();
+      openComparison(index);
+    };
+  }
   function toggleSize(event?:MouseEvent){
     const rect=image.getBoundingClientRect();
     const x=event && rect.width ? (event.clientX-rect.left)/rect.width : .5;
