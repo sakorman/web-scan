@@ -262,3 +262,52 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_excluding_frame_requires_replacement_and_keeps_relative_order(client):
+    import json
+
+    sid = client.post("/api/sessions", json={"name": "exclude review"}).json()["id"]
+    batch = "b" * 32
+    frame_ids = []
+    for i in range(12):
+        res = client.post(
+            f"/api/sessions/{sid}/frames",
+            files={"file": ("frame.jpg", photo((i * 19, 80, 60)))},
+            data={"metadata": json.dumps({"upload_batch": batch, "capture_index": i})},
+        )
+        assert res.status_code == 200
+        frame_ids.append(res.json()["id"])
+
+    excluded = frame_ids[2]
+    removed = client.delete(f"/api/sessions/{sid}/frames/{excluded}")
+    assert removed.status_code == 200
+    assert removed.json() == {"deleted": True, "id": excluded, "frame_count": 11}
+    assert client.get(f"/api/sessions/{sid}/frames/{excluded}").status_code == 404
+    assert not (client.app.state.store.session_dir(sid) / "images" / f"{excluded}.jpg").exists()
+
+    blocked = client.post(f"/api/sessions/{sid}/finalize")
+    assert blocked.status_code == 422
+    assert "还需 1 张" in blocked.json()["detail"]
+
+    replacement = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("retake.jpg", photo((250, 240, 230)))},
+        data={"metadata": json.dumps({"source": "camera", "capture_index": 0})},
+    )
+    assert replacement.status_code == 200
+    replacement_id = replacement.json()["id"]
+
+    assert client.post(f"/api/sessions/{sid}/finalize").status_code == 200
+    manifest = json.loads(
+        (client.app.state.store.session_dir(sid) / "manifest.json").read_text()
+    )
+    manifest_ids = [f["id"] for f in manifest["frames"]]
+    expected_ids = [fid for idx, fid in enumerate(frame_ids) if idx != 2] + [replacement_id]
+    assert manifest_ids == expected_ids
+    assert excluded not in manifest_ids
+
+    # Once frozen, remaining frames can no longer be removed.
+    frozen = client.delete(f"/api/sessions/{sid}/frames/{frame_ids[0]}")
+    assert frozen.status_code == 409
+
