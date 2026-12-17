@@ -1,5 +1,9 @@
 # 测试记录
 
+## 子进程隔离 6 线程 CPU SIFT 特征提取回归 · 2026-12-17
+
+在 `tests/test_matching.py` 新增 `extract_threads()` 边界、`_run_extract_features()` 与 `_extract_features_isolated()` 参数传递、临时清单清理与失败报错单测，并在 `_map_scene` 验证隔离调用与 `8` 线程匹配/建图；主工作区 `PYTHONPATH=. .venv/bin/pytest -q` `409 passed, 1 skipped`、前端 `28 passed`、`tsc --noEmit` 与生产构建通过（同步工作树 `404 passed, 1 skipped`、`25` 项前端通过）。实测 `estimate_scene` 在 `eth3d-pipes` `5.213 s` 完成 `14/14` 注册与 `1,961` 稀疏点；`127.0.0.1:8787` 服务与无头 Chrome `1280×720` / `390×844` 页面、三维画布拖拽与零控制台异常均通过。[实测报告](SUBPROC-SIFT-EXTRACT.md)
+
 ## 中间全局 BA 容差 `5e-5` 与末轮精确平差 · 2026-12-16
 
 在 `tests/test_matching.py` 新增 `ba_global_function_tolerance: 5e-5` 转发检查与 `_polish_global_bundle` 单元测试，确认主工作区 `401 passed, 1 skipped`、前端 `28 passed`、TypeScript 与生产构建全通过（同步工作树 `396 passed, 1 skipped`、`23` 项前端通过）。三场景各四次 ABBA 实拍验证完整定位（`14/14`、`26/26`、`96/96`），`TUM desk` 完整 SfM 提速 `−12.8%`（`45.33 → 39.55 s`）且 512 原始域留出三场景均值全部正向。本地 `http://127.0.0.1:8787` `/api/health` 正常，无头 Chrome 验证桌面 `1280×720` 与手机 `390×844` 页面、三维画布拖拽与零控制台异常。[实测与截图](BA-TOLERANCE-POLISH.md)

@@ -2,6 +2,28 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-17
+
+### 采用子进程隔离 6 线程 CPU SIFT 特征提取以兼顾提速与峰值内存
+
+基于 Round 14（SIFT `num_threads=6` 逐字节等价验证）与阶段内存探针发现的“同进程金字塔内存池与后续匹配叠加”瓶颈，在 `webscan/reconstruction.py` 新增 `extract_threads()`（上限 `min(6, max(4, os.cpu_count() or 4))`）与 `_extract_features_isolated()`，未复用同镜头特征时通过短生命周期子进程执行 CPU SIFT 提取并在退出后回收全部金字塔内存，再进入同进程匹配、增量建图与末轮精确平差。Apple M5 三场景各四次 ABBA 冷启动实测中：三场景 `keypoints` 与 `descriptors` SHA-256 与基线逐字节完全一致（`pipes da0fc76bd967`、`office 800fa43a97ed`、`TUM 0f9f61f5bf53`），提取均值分别缩短 `15.4% / 18.8% / 21.7%`，完整 SfM 均值由 `5.978 / 9.272 / 39.299 s` 降至 `5.269 / 7.914 / 37.389 s`（`−11.9% / −14.6% / −4.9%`），端到端缩短 `0.88–1.97 s`；`TUM desk` 96 帧全注册且 Sim3 轨迹误差与基线 4 位小数完全一致（`2.4410 cm / 1.3050°`），`pipes` 系统最高峰值 footprint 从 `4,180.9 MiB` 压降至 `2,925.9 MiB`（`−1,255 MiB` / `−30.0%`）。代价是冷启动新增约 `0.15–0.20 s` 子进程启动开销（已计入总耗时）与 `office` 提取瞬时峰值升至 `2,932.9 MiB`（全流程仍控制在 `2.94 GiB` 以内）。[实测与回归](docs/SUBPROC-SIFT-EXTRACT.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/feature/sift.cc)
+
+### 放弃调整高阶球谐学习率尺度 `--lr-coeffs-sh-scale 40` 与跳过中间导出 `--export-every 6000`
+
+固定 Round 12（`b08b7ee`）三场景候选 SfM，测试默认精细档（`1024px / 6,000 步` `brush_app`）降低高阶球谐学习率 `--lr-coeffs-sh-scale 40` 及仅末步导出 `--export-every 6000`。其中 `--export-every 6000` 仅省 `1.2–4.8 s` 且单轮出现 `pipes −0.00666` / `office −0.00213 SSIM` 波动；`--lr-coeffs-sh-scale 40` 虽在首轮单次筛查获得三场景正向（`pipes +2.566 dB`、`office +0.592 dB`、`tum_desk +0.086 dB`），但在完整 ABBA 复核中：**`512px / 3,000 步`（`brush_app_fused`）** `pipes` 两对 `−1.883 / +0.014 dB`（SSIM 均降）、`tum_desk` 两对均微降；**`1024px / 6,000 步`（`brush_app`）** 三场景 6 组配对 `6/6` 同时回落（`tum_desk −0.098 / −0.352 dB`、`pipes −0.086 / −1.112 dB`、`office −0.565 / −0.306 dB`，SSIM 均负），证明首轮收益属 GPU 非确定性方差。两项均未采用。[实测与截图](docs/SH40-ABBA-20261217.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃放宽增量局部 BA 容差 `ba_local_function_tolerance=1e-4`
+
+基于 Round 12（`b08b7ee`）保持 `ba_global_function_tolerance=5e-5` 与末轮精确平差收口，在 `incremental_mapping` 中单独试测 `ba_local_function_tolerance=1e-4`（默认 `0.0`）。三场景各四次 ABBA 冷启动 SfM 与 512 长边 / 3,000 步 `brush_app_fused` 实测中，全部视角均完整定位，`TUM desk` 建图均值从 `16.865` 降至 `15.554 s`、完整 SfM 仅缩 `0.79 s`（`37.648 → 36.859 s`）、Sim3 位置 RMSE `2.432 → 2.408 cm`，但 `TUM desk` 旋转中位数微增（`1.320° → 1.335°`）且两对原始域留出 PSNR 均降（`−0.343 / −0.008 dB`）；`pipes` 均值亦降 `−0.379 dB / −0.00192 SSIM`。收益微弱且不稳定，维持 `ba_local_function_tolerance=0.0`。[对照数据](docs/BA-LOCAL-TOLERANCE-20261217.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/controllers/incremental_pipeline.h)
+
+### 复测 CPU SIFT 6 线程提取耗时与同进程峰值内存代价
+
+基于 Round 12（`b08b7ee`）复测 `extract_features` `num_threads=6` vs `4`。预检确认 12 次提取的 SIFT 关键点与描述子 SHA-256 逐字节一致，提取耗时下降 `18.4%–22.4%`；三场景四次完整 ABBA 冷启动实测中，`pipes` / `office` / `TUM desk` 完整 SfM 均值分别由 `5.76 / 8.87 / 38.40 s` 降至 `5.25 / 7.57 / 37.17 s`（`−8.9% / −14.7% / −3.2%`），`TUM` 轨迹持平（`2.441 cm / 1.305°`），`pipes` 与 `TUM` 512 原始域 3DGS 均正向，`office` 均值 `−0.120 dB / +0.00138 SSIM`。但由于同进程后续匹配与建图保留了额外金字塔内存池，`pipes` 与 `office` 完整 SfM 峰值 footprint 分别增加 `+803 MiB`（最高 `5,127 MiB`）和 `+750 MiB`。权衡收益与统一内存预算，提取线程仍维持 `4`。[对照与截图](docs/SIFT-THREADS-20261217.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃温和提高透明度或尺度正则权重
+
+基于 Round 12（`b08b7ee`）位姿在 512 长边 / 3,000 步 `brush_app_fused` 上筛查 `--scale-loss-weight 3e-7`、`--opac-loss-weight 1e-8` 及二者叠加，随后对 `--opac-loss-weight 1e-8` 执行三场景各四次 ABBA 复核。`TUM desk` 两对均提高（`+0.318 / +0.195 dB`、`+0.00212 / +0.00267 SSIM`），但 `pipes` 两对留出均退化（`−0.701 / −0.451 dB`、`−0.00911 / −0.00134 SSIM`），`office` 亦未稳定（`+0.004 / −0.337 dB`）。维持默认 `scale-loss-weight=1e-8` 与 `opac-loss-weight=1e-9`。[对照数据](docs/MILD-REG-20261217.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
 ## 2026-12-16
 
 ### 增量阶段采用 `5e-5` 全局 BA 容差并在末轮精确平差收口

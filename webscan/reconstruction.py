@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import time
 from contextlib import closing
 from pathlib import Path
@@ -39,9 +41,82 @@ def camera_model_for_mode(camera_mode):
     raise ValueError(f"不支持的相机模式：{camera_mode}")
 
 
+def extract_threads():
+    """Use up to 6 CPU threads for SIFT extraction inside an isolated subprocess."""
+    return min(6, max(4, os.cpu_count() or 4))
+
+
 def match_map_threads():
     """Use up to 8 CPU threads for matching/mapping without inflating SIFT pyramid memory."""
     return min(8, max(4, os.cpu_count() or 4))
+
+
+def _run_extract_features(
+    database_path: Path,
+    image_path: Path,
+    camera_mode: str,
+    image_names: list[str],
+    num_threads: int | None = None,
+):
+    """Run COLMAP CPU SIFT extraction with fixed image order and thread bound."""
+    import pycolmap
+
+    mode = (
+        pycolmap.CameraMode.SINGLE
+        if camera_mode == "shared"
+        else pycolmap.CameraMode.AUTO
+    )
+    threads = extract_threads() if num_threads is None else num_threads
+    pycolmap.extract_features(
+        database_path=database_path,
+        image_path=image_path,
+        camera_mode=mode,
+        image_names=image_names,
+        device=pycolmap.Device.cpu,
+        extraction_options={
+            "max_image_size": 1600,
+            "sift": {"max_num_features": 8192},
+            "num_threads": threads,
+        },
+    )
+
+
+def _extract_features_isolated(
+    database_path: Path,
+    image_path: Path,
+    camera_mode: str,
+    image_names: list[str],
+):
+    """Isolate SIFT extraction in a short-lived process so pyramid arenas do not stack with matching."""
+    threads = extract_threads()
+    names_file = database_path.parent / "extract-names.json"
+    names_file.write_text(json.dumps(image_names))
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "webscan.reconstruction",
+                "--extract-db",
+                str(database_path),
+                "--images",
+                str(image_path),
+                "--camera-mode",
+                camera_mode,
+                "--image-names",
+                str(names_file),
+                "--num-threads",
+                str(threads),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        names_file.unlink(missing_ok=True)
+    if proc.returncode:
+        detail = (proc.stderr or proc.stdout).strip()[-400:]
+        raise RuntimeError(f"特征提取失败：{detail or f'exit {proc.returncode}'}")
 
 
 def _polish_global_bundle(reconstruction):
@@ -517,18 +592,7 @@ def _map_scene(
     )
     if not reused:
         progress("sfm", 0.08, "提取照片特征")
-        pycolmap.extract_features(
-            database_path=db,
-            image_path=images,
-            camera_mode=mode,
-            image_names=image_names,
-            device=pycolmap.Device.cpu,
-            extraction_options={
-                "max_image_size": 1600,
-                "sift": {"max_num_features": 8192},
-                "num_threads": 4,
-            },
-        )
+        _extract_features_isolated(db, images, camera_mode, image_names)
     progress("sfm", 0.17, "匹配视角与几何验证")
     matching = match_images(
         db, mode=matching_mode, sequential_overlap=sequential_overlap
@@ -845,3 +909,26 @@ def fixture_scene(images, metadata):
         "input_images": len(views),
         "normalization": {"center": [0, 0, 0], "scale": 1, "units": "relative"},
     }
+
+
+def _extract_cli():
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--extract-db", type=Path, required=True)
+    parser.add_argument("--images", type=Path, required=True)
+    parser.add_argument("--camera-mode", choices=("auto", "shared"), required=True)
+    parser.add_argument("--image-names", type=Path, required=True)
+    parser.add_argument("--num-threads", type=int, required=True)
+    args = parser.parse_args()
+    _run_extract_features(
+        args.extract_db,
+        args.images,
+        args.camera_mode,
+        json.loads(args.image_names.read_text()),
+        num_threads=args.num_threads,
+    )
+
+
+if __name__ == "__main__":
+    _extract_cli()

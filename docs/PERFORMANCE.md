@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 子进程隔离 6 线程 CPU SIFT 特征提取 · 2026-12-17
+
+保持 `match_exhaustive` 与增量建图 `8` 线程、`ba_min_num_residuals_for_cpu_multi_threading=10000`、`ba_global_function_tolerance=5e-5` 与末轮精确全局平差收口，将 CPU SIFT 提取 `num_threads` 调至 `min(6, max(4, os.cpu_count() or 4))` 并通过短生命周期子进程（`python -m webscan.reconstruction`）执行，退出即回收全部图像金字塔内存池，避免与匹配阶段 `~2.6 GiB` 描述子缓存叠加。三场景各四次 ABBA 冷启动确认三场景 SIFT 关键点与描述子 SHA-256 逐字节完全一致，`pipes` / `office` / `TUM desk` 完整 SfM 均值由 `5.978 / 9.272 / 39.299 s` 降至 `5.269 / 7.914 / 37.389 s`（`−11.9% / −14.6% / −4.9%`），`pipes` 系统峰值 footprint 由 `4,180.9 MiB` 压降至 `2,925.9 MiB`（`−1.25 GiB`），`TUM desk` Sim3 轨迹误差完全持平（`2.4410 cm / 1.3050°`）。[实测数据](SUBPROC-SIFT-EXTRACT.md)
+
 ## 中间全局 BA 容差 `5e-5` 叠加末轮精确平差 · 2026-12-16
 
 在 Round 2 线程配置（SIFT 提取 `4` 线程、匹配/建图 `8` 线程、BA 多线程门槛 `10,000`）基础上，将增量建图 `ba_global_function_tolerance` 设为 `5e-5`，并在 `estimate_scene` 选定最终模型后追加单次 `pycolmap.bundle_adjustment(function_tolerance=0.0, max_num_iterations=50)` 精确收口。三场景各四次 ABBA 冷启动实测中：`TUM desk`（96 帧）完整 SfM 均值由 `45.33 s` 降至 `39.55 s`（`−5.78 s`, `−12.8%`），`office` 与 `pipes` 由 `8.92 / 5.77 s` 略降至 `8.85 / 5.74 s`；峰值 RSS 与基线基本持平（`TUM desk` `2,419 → 2,484 MiB`），三场景全部完整定位且 512 原始域 3DGS 留出均值均无退化。此前对照过的全局裁剪、固定 `1.2` 比例、关闭引导匹配、不收口 `1e-4` 容差及限制重三角化轮数 `2` 均因稀疏场景焦距、注册率或留出 SSIM 退化而放弃。[实测与截图](BA-TOLERANCE-POLISH.md)
