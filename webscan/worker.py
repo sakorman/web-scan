@@ -25,6 +25,10 @@ def run(root: Path, jid: str):
     sfm_reused = False
     snapshot_key = None
 
+    def log_line(text: str) -> None:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{stamp}] {text}", flush=True)
+
     def progress(stage, fraction, message):
         if store.job(jid)["status"] == "cancelled":
             raise InterruptedError("任务已取消")
@@ -40,8 +44,12 @@ def run(root: Path, jid: str):
             publish_snapshot,
         )
 
+        log_line(
+            f"开始任务 {jid}（模式：{config.get('backend')}，步数：{config.get('steps')}，分辨率：{config.get('resolution')}）"
+        )
         progress("prepare", 0.03, "读取已冻结的采集数据")
         if session["kind"] == "fixture":
+            log_line("使用内置校准场景")
             scene = fixture_scene(source / "images", source / "fixture.json")
         elif session["kind"] == "posed":
             from .raw_inputs import snapshot_inputs
@@ -54,6 +62,7 @@ def run(root: Path, jid: str):
             if not restore_snapshot(source / "posed", manifest["posed_key"], work / "sfm"):
                 raise ValueError("导入的位姿或初始点校验失败，请从原始模型重新导入。")
             timings["provided_pose_load_seconds"] = time.monotonic() - phase
+            log_line(f"已读取导入的相机位姿与初始点（耗时 {timings['provided_pose_load_seconds']:.2f}s）")
         else:
             manifest = json.loads((source / "manifest.json").read_text())
             phase = time.monotonic()
@@ -74,6 +83,7 @@ def run(root: Path, jid: str):
             sfm_reused = restore_snapshot(cache, snapshot_key, work / "sfm")
             if sfm_reused:
                 progress("sfm", 0.36, "已复用校验通过的相机位姿与训练照片")
+                log_line(f"复用已校验的相机位姿缓存（{snapshot_key[:12]}）")
             else:
                 images = work / "input"
                 images.mkdir()
@@ -101,6 +111,7 @@ def run(root: Path, jid: str):
                     raise RuntimeError(
                         "COLMAP 未能恢复场景。请查看任务日志，检查照片重叠、纹理与清晰度。"
                     )
+                log_line(f"相机位姿求解完成（耗时 {time.monotonic() - phase:.2f}s）")
             timings["sfm_seconds"] = time.monotonic() - phase
             if not sfm_reused:
                 progress("sfm", 0.38, "保存可复用的位姿结果")
@@ -115,6 +126,9 @@ def run(root: Path, jid: str):
             scene["colors"] = np.array(scene["colors"], np.float32)
         config = job["config"]
         progress("train", 0.42, "开始优化三维高斯")
+        log_line(
+            f"开始训练（backend={config['backend']}，steps={config.get('steps')}，resolution={config.get('resolution')}）"
+        )
         artifacts = work / "artifacts"
         phase = time.monotonic()
         if config["backend"] == "brush":
@@ -135,6 +149,9 @@ def run(root: Path, jid: str):
                 ),
             )
         timings["training_and_model_export_seconds"] = time.monotonic() - phase
+        log_line(
+            f"训练完成（gaussians={report.get('gaussians')}，耗时 {timings['training_and_model_export_seconds']:.2f}s）"
+        )
         progress("export", 0.95, "导出模型与预览")
         warnings = []
         if scene["registered_images"] < scene["input_images"]:
@@ -244,6 +261,7 @@ def run(root: Path, jid: str):
         (artifacts / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2)
         )
+        log_line("任务已完成，已导出模型与训练报告")
         store.update(
             jid,
             stage="complete",
@@ -253,8 +271,10 @@ def run(root: Path, jid: str):
             report=report,
         )
     except InterruptedError:
+        log_line("任务已取消")
         return
     except Exception as error:
+        log_line(f"任务失败：{error}")
         traceback.print_exc()
         store.update(
             jid, stage="failed", progress=0, message=str(error)[:1500], status="failed"

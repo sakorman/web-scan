@@ -667,12 +667,39 @@ def create_app(
     @app.get("/api/jobs/{jid}/log")
     def log(jid: str):
         valid_id(jid)
-        store.job(jid)
-        file = store.job_dir(jid) / "worker.log"
+        value = store.job(jid)
+        job_dir = store.job_dir(jid)
+        worker_file = job_dir / "worker.log"
+        brush_file = job_dir / "brush.log"
+        worker_text = (
+            worker_file.read_text(errors="replace").strip()
+            if worker_file.is_file()
+            else ""
+        )
+        brush_text = (
+            brush_file.read_text(errors="replace").strip()
+            if brush_file.is_file()
+            else ""
+        )
+        if worker_text and brush_text:
+            text = (
+                f"{worker_text[-8000:]}\n\n"
+                f"--- GPU 训练日志 (brush.log) ---\n"
+                f"{brush_text[-12000:]}"
+            )
+        elif worker_text:
+            text = worker_text[-16000:]
+        elif brush_text:
+            text = brush_text[-16000:]
+        else:
+            text = ""
         return {
-            "text": file.read_text(errors="replace")[-16000:]
-            if file.exists()
-            else "任务尚未开始"
+            "text": text,
+            "has_log": bool(text),
+            "status": value["status"],
+            "stage": value["stage"],
+            "message": value["message"],
+            "updated": value["updated"],
         }
 
     if (ROOT / "dist").is_dir():
