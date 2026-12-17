@@ -139,6 +139,39 @@ export function reportPhotoIndex(
   });
 }
 
+export type ViewerPhotoSource = {
+  frames: ReadonlyArray<{ id: string; metadata?: { source?: string; original_name?: string } }>;
+  posed: boolean;
+};
+
+/** Map each localized view in cameras.json back to its 1-based capture album number. */
+export function viewPhotoOptions(
+  views: ReadonlyArray<{ image_name?: string }>,
+  source?: ViewerPhotoSource,
+): Array<{ index: number; photoNumber: number; label: string }> {
+  const items = views.map((view, index) => {
+    const matched =
+      view.image_name && source?.frames.length
+        ? reportPhotoIndex(view.image_name, source.frames, source.posed)
+        : -1;
+    const photoNumber = matched >= 0 ? matched + 1 : index + 1;
+    return {
+      index,
+      photoNumber,
+      label: `照片 ${photoNumber}`,
+      matched: matched >= 0,
+      order: index,
+    };
+  });
+  return items
+    .sort((a, b) =>
+      a.matched && b.matched
+        ? a.photoNumber - b.photoNumber || a.order - b.order
+        : a.order - b.order,
+    )
+    .map(({ index, photoNumber, label }) => ({ index, photoNumber, label }));
+}
+
 export function jobForLink<T extends {id: string}>(jobs: readonly T[], requested: string | null): T | null {
   if (requested === null) return jobs[0] ?? null;
   return jobs.find(job => job.id === requested) ?? null;
