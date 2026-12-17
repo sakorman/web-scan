@@ -63,14 +63,23 @@ def validate_evaluation(scene, exports, config, text):
     paths = expected_views(scene["views"])
     holdout = config.get("evaluation_mode", "holdout") == "holdout"
     expected_count = len(paths[::8]) if holdout else 0
-    counts = re.findall(
-        r"\bbrush_cli\] Loaded dataset with (\d+) training, (\d+) eval views", text
+    raw_matches = re.findall(
+        r"\bbrush_cli\] Loaded dataset with (\d+) training(?:,\s*(\d+)\s*eval)? views", text
     )
-    if not counts or tuple(map(int, counts[-1])) != (
-        len(paths) - expected_count,
-        expected_count,
-    ):
-        raise ValueError("训练/评测视图数量与已定位照片不一致")
+    counts = [
+        (int(m[0]), int(m[1]) if m[1] else 0)
+        for m in raw_matches
+    ]
+    expected_training = len(paths) - expected_count
+    if not counts or counts[-1] != (expected_training, expected_count):
+        actual_desc = (
+            f"{counts[-1][0]} 张训练、{counts[-1][1]} 张评测"
+            if counts
+            else "未检测到 Brush 数据集加载记录"
+        )
+        raise ValueError(
+            f"训练/评测视图数量与已定位照片不一致：预期 {expected_training} 张训练、{expected_count} 张评测（共已定位 {len(paths)} 张照片），实际为 {actual_desc}"
+        )
     summary = {
         "training_views": len(paths) - expected_count,
         "evaluation_views": expected_count,
