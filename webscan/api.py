@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shutil
 import time
 import warnings
 from contextlib import asynccontextmanager
@@ -315,6 +316,68 @@ def create_app(
                     ("ready" if ready else "capturing", sid),
                 )
         return store.session(sid)
+
+    @app.post("/api/sessions/{sid}/duplicate", status_code=201)
+    def duplicate_session(sid: str):
+        valid_id(sid)
+        with store.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+            if not row or row["status"] == "deleted":
+                raise HTTPException(404, "采集不存在")
+            if row["kind"] != "photos":
+                raise HTTPException(409, "只有普通照片采集可以保留原片并补拍")
+            frames = ordered_frames(
+                db.execute(
+                    "SELECT * FROM frames WHERE session_id=? ORDER BY rowid", (sid,)
+                )
+            )
+            if not frames:
+                raise HTTPException(409, "当前采集没有可保留的照片")
+            base_name = (row["name"] or "").strip() or "未命名采集"
+            new_name = (
+                base_name[:80]
+                if base_name.endswith("· 补拍")
+                else f"{base_name[:74].rstrip()} · 补拍"
+            )
+            new_sid = uid()
+            src_dir = store.session_dir(sid)
+            dst_dir = store.session_dir(new_sid)
+            dst_images = dst_dir / "images"
+            dst_images.mkdir(parents=True)
+            try:
+                copied = []
+                for frame_row in frames:
+                    src_img = src_dir / "images" / f"{frame_row['id']}.jpg"
+                    if not src_img.is_file():
+                        raise HTTPException(409, "部分原始照片文件已不在本机")
+                    new_fid = uid()
+                    shutil.copyfile(src_img, dst_images / f"{new_fid}.jpg")
+                    copied.append((new_fid, frame_row))
+                source_meta = src_dir / "source.json"
+                if source_meta.is_file():
+                    shutil.copyfile(source_meta, dst_dir / "source.json")
+                db.execute(
+                    "INSERT INTO sessions(id,name,status,kind,created) VALUES(?,?,?,?,?)",
+                    (new_sid, new_name, "capturing", "photos", time.time()),
+                )
+                for new_fid, frame_row in copied:
+                    db.execute(
+                        "INSERT INTO frames(id,session_id,sha,width,height,bytes,metadata) VALUES(?,?,?,?,?,?,?)",
+                        (
+                            new_fid,
+                            new_sid,
+                            frame_row["sha"],
+                            frame_row["width"],
+                            frame_row["height"],
+                            frame_row["bytes"],
+                            frame_row["metadata"],
+                        ),
+                    )
+            except Exception:
+                shutil.rmtree(dst_dir, ignore_errors=True)
+                raise
+        return store.session(new_sid)
 
     @app.post("/api/sessions/{sid}/frames")
     async def frame(sid: str, file: UploadFile = File(...), metadata: str = Form("{}")):
