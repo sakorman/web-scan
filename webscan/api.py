@@ -256,13 +256,12 @@ def create_app(
             status_code=200 if ready else 503,
         )
 
-    @app.get("/api/sessions")
-    def sessions():
+    def list_sessions_where(clause: str):
         with store.transaction() as db:
             result = [
                 dict(r)
                 for r in db.execute(
-                    """SELECT s.*, (SELECT COUNT(*) FROM frames f WHERE f.session_id=s.id) AS frame_count FROM sessions s WHERE s.status != 'deleted' ORDER BY created DESC"""
+                    f"""SELECT s.*, (SELECT COUNT(*) FROM frames f WHERE f.session_id=s.id) AS frame_count FROM sessions s WHERE {clause} ORDER BY created DESC"""
                 )
             ]
             for row in result:
@@ -272,6 +271,14 @@ def create_app(
                 ).fetchone()
                 row["job"] = store.decode_job(job) if job else None
             return result
+
+    @app.get("/api/sessions")
+    def sessions():
+        return list_sessions_where("s.status != 'deleted'")
+
+    @app.get("/api/sessions/deleted")
+    def deleted_sessions():
+        return list_sessions_where("s.status = 'deleted'")
 
     @app.post("/api/sessions", status_code=201)
     def new_session(body: SessionInput):
