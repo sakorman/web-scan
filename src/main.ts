@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, paginationFocusTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -102,7 +102,11 @@ function render(){
   if(preserve&&newStage)newStage.replaceWith(oldStage!);
   createIcons({icons});bind();bindSettings();syncPanels();
   if(!selected && focusedCard)focusLibraryCard(focusedCard.dataset.session!,Math.max(previousIndex,0));
-  else if(!selected && libraryButton)document.getElementById(libraryButton)?.focus();
+  else if(!selected && libraryButton){
+    const pages=Math.max(1,Math.ceil(sessions.length/6));
+    const targetId=paginationFocusTarget(libraryButton,page,pages);
+    if(targetId)document.getElementById(targetId)?.focus();
+  }
   if(cameraStream&&!preserve){const video=document.querySelector<HTMLVideoElement>('#camera-video');if(video){video.srcObject=cameraStream;void video.play().catch(()=>{});}}
   if(selected&&job?.status==='succeeded'&&!preserve){
     const container=document.querySelector<HTMLElement>('#viewer');
