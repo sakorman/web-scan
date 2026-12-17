@@ -267,10 +267,20 @@ def create_app(
             ]
             for row in result:
                 job = db.execute(
-                    "SELECT * FROM jobs WHERE session_id=? ORDER BY created DESC LIMIT 1",
+                    "SELECT * FROM jobs WHERE session_id=? ORDER BY created DESC, rowid DESC LIMIT 1",
                     (row["id"],),
                 ).fetchone()
                 row["job"] = store.decode_job(job) if job else None
+                if row["job"] and row["job"]["status"] == "succeeded":
+                    row["succeeded_job"] = row["job"]
+                else:
+                    succeeded = db.execute(
+                        "SELECT * FROM jobs WHERE session_id=? AND status='succeeded' ORDER BY created DESC, rowid DESC LIMIT 1",
+                        (row["id"],),
+                    ).fetchone()
+                    row["succeeded_job"] = (
+                        store.decode_job(succeeded) if succeeded else None
+                    )
             return result
 
     @app.post("/api/sessions", status_code=201)

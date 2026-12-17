@@ -262,3 +262,85 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_sessions_preserve_latest_succeeded_model_after_failed_retry(client):
+    from webscan.worker import run
+
+    store = client.app.state.store
+
+    # Session A: two succeeded runs followed by a failed retry.
+    with_history = client.post("/api/fixtures").json()["id"]
+    first_ok = client.post(
+        "/api/jobs",
+        json={
+            "session_id": with_history,
+            "backend": "reference",
+            "steps": 10,
+            "resolution": 32,
+            "max_points": 32,
+        },
+    ).json()["id"]
+    run(store.root, first_ok)
+
+    second_ok = client.post(
+        "/api/jobs",
+        json={
+            "session_id": with_history,
+            "backend": "reference",
+            "steps": 12,
+            "resolution": 32,
+            "max_points": 32,
+        },
+    ).json()["id"]
+    run(store.root, second_ok)
+
+    failed_retry = client.post(
+        "/api/jobs",
+        json={
+            "session_id": with_history,
+            "backend": "reference",
+            "steps": 14,
+            "resolution": 32,
+            "max_points": 32,
+        },
+    ).json()["id"]
+    assert store.claim_next_job() == failed_retry
+    store.update(
+        failed_retry,
+        stage="failed",
+        progress=0,
+        message="simulated retry failure",
+        status="failed",
+    )
+
+    # Session B: never succeeded, only a failed run.
+    never_succeeded = prepared(client)
+    first_failed = client.post(
+        "/api/jobs",
+        json={"session_id": never_succeeded, "backend": "reference"},
+    ).json()["id"]
+    assert store.claim_next_job() == first_failed
+    store.update(
+        first_failed,
+        stage="failed",
+        progress=0,
+        message="simulated initial failure",
+        status="failed",
+    )
+
+    rows = {row["id"]: row for row in client.get("/api/sessions").json()}
+    assert rows[with_history]["job"]["id"] == failed_retry
+    assert rows[with_history]["job"]["status"] == "failed"
+    assert rows[with_history]["succeeded_job"]["id"] == second_ok
+    assert rows[with_history]["succeeded_job"]["status"] == "succeeded"
+
+    assert rows[never_succeeded]["job"]["id"] == first_failed
+    assert rows[never_succeeded]["job"]["status"] == "failed"
+    assert rows[never_succeeded]["succeeded_job"] is None
+
+    # Older completed models remain listed and downloadable.
+    detail = client.get(f"/api/sessions/{with_history}").json()
+    assert [j["id"] for j in detail["jobs"]] == [failed_retry, second_ok, first_ok]
+    assert client.get(f"/api/jobs/{second_ok}/artifacts/gaussians.ply").status_code == 200
+    assert client.get(f"/api/jobs/{first_ok}/artifacts/gaussians.ply").status_code == 200
