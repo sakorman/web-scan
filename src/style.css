@@ -437,6 +437,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .delete-project { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid #2e3847; border-radius: 6px; background: transparent; color: #76859c; font-size: 11px; }
 .delete-project:hover:not(:disabled) { border-color: #825059; color: #e8abb2; }
 .delete-project svg { width: 14px; height: 14px; }
+.delete-project.inspector-delete { justify-content: center; width: 100%; margin-top: 2px; }
 .capture-live { min-height: 150px; flex: 1; max-height: calc(100dvh - 305px); }
 .capture-live>.stage { width: 100%; height: 100%; border: 1px solid #344a68; border-radius: 9px; }
 .capture-running { border: 1px solid #304665; border-radius: 9px; padding: 23px; background: #132138; }

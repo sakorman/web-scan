@@ -197,3 +197,16 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+export function canDeleteSession<T extends { status?: string }>(
+  session: { job?: T | null; jobs?: ReadonlyArray<T> | null } | null | undefined,
+  currentJob: T | null | undefined,
+  busy: boolean,
+  capturing: boolean,
+): boolean {
+  if (!session || busy || capturing) return false;
+  const isActive = (job: { status?: string } | null | undefined) =>
+    !!job && (job.status === 'queued' || job.status === 'running');
+  if (isActive(currentJob) || isActive(session.job)) return false;
+  return !(session.jobs?.some(isActive) ?? false);
+}
