@@ -230,3 +230,16 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export function canDeleteSession<T extends { status?: string }>(
+  session: { job?: T | null; jobs?: ReadonlyArray<T> | null } | null | undefined,
+  currentJob: T | null | undefined,
+  busy: boolean,
+  capturing: boolean,
+): boolean {
+  if (!session || busy || capturing) return false;
+  const isActive = (job: { status?: string } | null | undefined) =>
+    !!job && (job.status === 'queued' || job.status === 'running');
+  if (isActive(currentJob) || isActive(session.job)) return false;
+  return !(session.jobs?.some(isActive) ?? false);
+}
