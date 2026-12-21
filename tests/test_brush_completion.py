@@ -103,7 +103,8 @@ def test_overall_deadline_still_terminates_child(tmp_path, monkeypatch):
     "resolution,arch,override,disabled,available,selected",
     [
         (512, "arm64", False, False, True, True),
-        (1024, "arm64", False, False, True, False),
+        (1024, "arm64", False, False, True, True),
+        (1600, "arm64", False, False, True, False),
         (512, "x86_64", False, False, True, False),
         (512, "arm64", True, False, True, False),
         (512, "arm64", False, True, True, False),

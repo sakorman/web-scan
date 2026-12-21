@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 默认 1024 长边精细档启用 Metal 融合 RGB 损失 · 2026-12-21
+
+基于 `c2751ba` 三场景冷启动 SfM 完成 22 次串行交错实测（`6,000` 步 / `1024` 长边 / `15` 万高斯上限，`tum_desk` 与 `pipes` 各 3 对、`office` 5 对），确认已安装的 Apple Silicon `brush_app_fused`（`WEBSCAN_FUSED_LOSS=1`）将默认精细档训练均值从 `148.68 / 198.55 / 196.45 s` 分别缩短至 `99.72 / 100.68 / 94.11 s`（加速比 **`1.49× / 1.97× / 2.09×`**），三场景总进程峰值 footprint 同步下降 `102.7–206.3 MiB`，且对齐留出均无系统性退化（`tum_desk −0.044 dB / −0.00002`、`pipes +0.577 dB / +0.00665`、`office +0.142 dB / −0.00001`）。已在 `webscan/brush.py` 将融合引擎启用条件扩展为 `resolution in (512, 1024)`，保留 `WEBSCAN_FUSED_LOSS=0` 开关与 `1600px` 原版路径。[完整实测](BRUSH-FUSED-1024-20261221.md)
+
 ## 子进程隔离 6 线程 CPU SIFT 特征提取 · 2026-12-17
 
 保持 `match_exhaustive` 与增量建图 `8` 线程、`ba_min_num_residuals_for_cpu_multi_threading=10000`、`ba_global_function_tolerance=5e-5` 与末轮精确全局平差收口，将 CPU SIFT 提取 `num_threads` 调至 `min(6, max(4, os.cpu_count() or 4))` 并通过短生命周期子进程（`python -m webscan.reconstruction`）执行，退出即回收全部图像金字塔内存池，避免与匹配阶段 `~2.6 GiB` 描述子缓存叠加。三场景各四次 ABBA 冷启动确认三场景 SIFT 关键点与描述子 SHA-256 逐字节完全一致，`pipes` / `office` / `TUM desk` 完整 SfM 均值由 `5.978 / 9.272 / 39.299 s` 降至 `5.269 / 7.914 / 37.389 s`（`−11.9% / −14.6% / −4.9%`），`pipes` 系统峰值 footprint 由 `4,180.9 MiB` 压降至 `2,925.9 MiB`（`−1.25 GiB`），`TUM desk` Sim3 轨迹误差完全持平（`2.4410 cm / 1.3050°`）。[实测数据](SUBPROC-SIFT-EXTRACT.md)

@@ -280,10 +280,10 @@ def train(scene, work, output, config, progress):
     binary = executable()
     if not binary:
         raise RuntimeError("未安装 Brush；请运行 scripts/install_brush.py。")
-    # A separately installed Metal build supports fused loss for RGB inputs.
+    # A separately installed Metal build supports fused loss for RGB inputs at 512/1024px.
     fused_binary = binary.with_name("brush_app_fused")
     use_fused = (
-        config["resolution"] == 512
+        config["resolution"] in (512, 1024)
         and platform.system() == "Darwin"
         and platform.machine() == "arm64"
         and not os.environ.get("WEBSCAN_BRUSH")

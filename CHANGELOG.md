@@ -2,6 +2,31 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-21
+
+### 默认 1024 长边精细档启用 Metal 融合 RGB 损失
+
+此前 [1024 融合对照](docs/BRUSH-FUSED-1024.md) 仅在各场景运行 2 组种子且单次细化随机波动拉低 `office` 2 次均值，使默认 `1024px / 6,000 步` 精细档继续停留在约 `200 s` 的原版路径。本轮在 `c2751ba` 三场景 SfM 上完成 **22 次**串行交错（`ABBAAB`，`office` 扩展至 5 对 / 10 次）`1024px / 6,000 步 / 15 万上限` 实测，核对全部导出完整 SH3 PLY 与同口径评分：
+- **TUM `desk`（3 对）**：训练均值 `148.68 → 99.72 s`（**`1.49×`**，省 `49.0 s`），峰值 footprint `2,318.5 → 2,149.1 MiB`，512px 对齐留出 `−0.044 dB / −0.00002 SSIM`；
+- **ETH3D `pipes`（3 对）**：训练均值 `198.55 → 100.68 s`（**`1.97×`**，省 `97.9 s`），峰值 footprint `2,123.3 → 1,917.0 MiB`，1024px 对齐留出 **`+0.577 dB / +0.00665 SSIM`**；
+- **ETH3D `office`（5 对）**：训练均值 `196.45 → 94.11 s`（**`2.09×`**，省 `102.3 s`），峰值 footprint `2,285.9 → 2,183.2 MiB`，1024px 对齐留出 **`+0.142 dB / −0.00001 SSIM`**。
+
+在 `webscan/brush.py` 将融合引擎启用条件由 `resolution == 512` 扩展至 `resolution in (512, 1024)`，并保留 `WEBSCAN_FUSED_LOSS=0` 回退开关；`1600px` 尚未完成同口径多配对验收仍沿用原版。代价是峰值 RSS 略增 `15.7–60.9 MiB`（总进程峰值 footprint 均降 `103–206 MiB`），单次运行仍存在 Brush 细化抽样随机方差。[完整 22 次实测与截图](docs/BRUSH-FUSED-1024-20261221.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/tree/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486) · [SprintGS 附录 D.4](https://arxiv.org/html/2611.33796v1)
+
+## 2026-12-18
+
+### 放弃将子进程隔离 SIFT 提取线程从 `6` 增至 `8`
+
+基于 `c2751ba` 核对隔离提取子进程提高至 `8` 线程（及 `10` 线程预筛：`pipes` 反慢至 `3.058 s` 且峰值 `4,836 MiB`）。三场景提取与 `6` 线程 SIFT SHA-256 仍逐字节一致；四次 ABBA 冷启动实测中，全定位保持不变，提取耗时再降 `13.2%–20.0%`（`pipes 3.252 → 2.600 s`、`office 5.318 → 4.618 s`、`tum_desk 4.004 → 3.355 s`），但完整 SfM 仅节省 `0.54–0.74 s`（`tum_desk` 仅 `−1.4%`），而 `pipes` 与 `office` 的子进程峰值 footprint 均增加约 `+955 MiB`（由 `2.93` 升至 `3.89 GiB`）。为守住 `< 3 GiB` 内存冗余，继续维持 `extract_threads()=6`。[实测数据](docs/EXTRACT-THREADS8-20261218.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/feature/sift.cc)
+
+### 放弃开启增量二视角三角化 `ignore_two_view_tracks=False` 与跳过上采样层 `first_octave=0`
+
+基于 `c2751ba` 核对两项 COLMAP 3.13.0 选项：其中 `first_octave=0` 导致稀疏场景严重掉视角（`pipes 14/14 → 8/14`、`office 26/26 → 20/26`）直接否定；`triangulation.ignore_two_view_tracks=False` 虽使三场景稀疏点数增至 `pipes 1,961→4,398`、`office 2,532→4,496`、`tum_desk 16,348→20,716`、TUM 96 帧 Sim3 RMSE 从 `2.437` 降至 `2.390 cm`，且在 `512px / 3,000 步` ABBA 提升 `6/6` 配对 SSIM（`pipes +0.0210`、`office +0.0195`、`tum_desk +0.0031`），但在同一组冷启动 ABBA SfM 接入默认 **`1024px / 6,000 步`** `brush_app` 后，高斯数大幅膨胀（`pipes +73%` 至 `137,189`、`office +51%` 至 `115,993`）、训练慢 `13.5–20.3 s`，同时 `office` 两对原始域 PSNR 均降（`−0.265 / −0.284 dB`）、`pipes` 均值由 `17.926` 降至 `17.549 dB`。综合两档表现不采用，保持默认 `ignore_two_view_tracks=True` 与 `first_octave=-1`。[完整对照与截图](docs/TWO-VIEW-TRACKS-20261218.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/sfm/incremental_triangulator.h)
+
+### 放弃调整 Brush `--ssim-weight`、`--refine-every 50` 及 COLMAP CPU 暴力匹配
+
+固定 Round 12 候选 SfM 在 512 长边 / 3,000 步 `brush_app_fused` 筛查四组未测参数：`--ssim-weight 0.15`、`--refine-every 50 --growth-select-fraction 0.05`（高斯数膨胀 `22%–36%` 且 `tum_desk` 慢至 `29.13 s`）与 `--lr-mean 1e-5` 均未在三场景实现稳定正向；`--ssim-weight 0.25` 虽使三场景 SSIM 提升 `+0.00292` 至 `+0.01086`，但以增加 `3.3%–6.8%` 高斯点与 `pipes / tum_desk` PSNR 微降为代价且未改善前景薄雾，不采用为默认配置。另行实测 COLMAP 3.13.0 `cpu_brute_force_matcher=True` 相比默认 FLANN 在 `pipes / office` 慢约 `7×`（`1.295 → 9.757 s`、`0.762 → 5.346 s`），`tum_desk` 慢超 `10×`，继续保留默认 FLANN。[实测与截图](docs/BRUSH-KNOBS-20261218.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
 ## 2026-12-17
 
 ### 采用子进程隔离 6 线程 CPU SIFT 特征提取以兼顾提速与峰值内存

@@ -1,5 +1,9 @@
 # 测试记录
 
+## 1024 长边融合损失启用与回归 · 2026-12-21
+
+在 `tests/test_brush_completion.py` 更新 Metal 融合引擎选择矩阵覆盖 `512`（启用）、`1024`（启用）与 `1600`（维持原版），验证主工作区 `PYTHONPATH=. .venv/bin/pytest -q` `409 passed, 1 skipped`、前端 `28 passed`、`tsc --noEmit` 与生产构建通过（同步工作树 `405 passed, 1 skipped`、`25` 项前端与构建全通过）。22 次串行 `1024px / 6,000 步` 实测全部产出完整 SH3 PLY 与留出渲染，三场景提速 `1.49×–2.09×` 且峰值 footprint 下降；本地 `http://127.0.0.1:8787` 服务与无头 Chrome `1280×720` / `390×844` 页面、三维画布与零控制台异常均通过。[实测报告](BRUSH-FUSED-1024-20261221.md)
+
 ## 子进程隔离 6 线程 CPU SIFT 特征提取回归 · 2026-12-17
 
 在 `tests/test_matching.py` 新增 `extract_threads()` 边界、`_run_extract_features()` 与 `_extract_features_isolated()` 参数传递、临时清单清理与失败报错单测，并在 `_map_scene` 验证隔离调用与 `8` 线程匹配/建图；主工作区 `PYTHONPATH=. .venv/bin/pytest -q` `409 passed, 1 skipped`、前端 `28 passed`、`tsc --noEmit` 与生产构建通过（同步工作树 `404 passed, 1 skipped`、`25` 项前端通过）。实测 `estimate_scene` 在 `eth3d-pipes` `5.213 s` 完成 `14/14` 注册与 `1,961` 稀疏点；`127.0.0.1:8787` 服务与无头 Chrome `1280×720` / `390×844` 页面、三维画布拖拽与零控制台异常均通过。[实测报告](SUBPROC-SIFT-EXTRACT.md)
