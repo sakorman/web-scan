@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, latestSucceededJob, isHistoricalJob, formatHistoricalJobTag } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -161,5 +161,20 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /--cert\b/);
   assert.match(markup, /--key\b/);
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
+});
+
+test('latestSucceededJob, isHistoricalJob, and formatHistoricalJobTag detect non-latest versions', () => {
+  const jobs = [
+    { id: 'failed-newest', status: 'failed', updated: 1796890000 },
+    { id: 'latest-ok-123456', status: 'succeeded', updated: 1796889693 },
+    { id: 'older-ok-abcdef', status: 'succeeded', updated: 1796882279 },
+  ];
+  assert.equal(latestSucceededJob(jobs)?.id, 'latest-ok-123456');
+  assert.equal(isHistoricalJob(jobs, jobs[1]), false);
+  assert.equal(isHistoricalJob(jobs, jobs[2]), true);
+  assert.equal(isHistoricalJob(jobs, jobs[0]), false);
+  assert.equal(isHistoricalJob(jobs, null), false);
+  assert.match(formatHistoricalJobTag(jobs[2]), /^历史版本 · /);
+  assert.equal(formatHistoricalJobTag({ id: 'abcdef123456' }), '历史版本 · abcdef');
 });
 
