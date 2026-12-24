@@ -482,6 +482,55 @@ def capture_review_priority(sparse_coverage, image_detail):
     }
 
 
+def resolve_camera_mode(camera_mode, manifest, provenance=None):
+    """Promote ``auto`` to shared RADIAL only when metadata proves a fixed single camera."""
+    if camera_mode != "auto":
+        return camera_mode, "manual_camera_mode"
+    frames = manifest.get("frames") or []
+    if len(frames) < 3:
+        return "auto", "too_few_frames"
+    if len({(frame.get("width"), frame.get("height")) for frame in frames}) != 1:
+        return "auto", "mixed_image_dimensions"
+    metas = []
+    for frame in frames:
+        raw_meta = frame.get("metadata")
+        if isinstance(raw_meta, str):
+            try:
+                raw_meta = json.loads(raw_meta)
+            except ValueError:
+                raw_meta = {}
+        metas.append(raw_meta if isinstance(raw_meta, dict) else {})
+    norms = [meta.get("normalization") for meta in metas]
+    if any(isinstance(norm, dict) for norm in norms):
+        if not all(isinstance(norm, dict) for norm in norms):
+            return "auto", "incomplete_normalization_metadata"
+        if len({(norm.get("source_width"), norm.get("source_height")) for norm in norms}) != 1:
+            return "auto", "mixed_source_dimensions"
+    cameras = [meta.get("camera") if isinstance(meta.get("camera"), dict) else None for meta in metas]
+    known_focals = {cam["focal_length_35mm"] for cam in cameras if cam and cam.get("focal_length_35mm")}
+    if len(known_focals) > 1:
+        return "auto", "mixed_35mm_focal_lengths"
+    sources = [meta.get("source") for meta in metas]
+    if all(source == "video" for source in sources):
+        batches = {meta.get("upload_batch") for meta in metas}
+        names = {meta.get("original_name") for meta in metas if meta.get("original_name")}
+        if len(batches) == 1 and next(iter(batches)) and len(names) <= 1:
+            return "shared", "single_video_stream"
+        return "auto", "multiple_video_batches"
+    if all(source == "camera" for source in sources):
+        return "shared", "single_camera_capture"
+    if isinstance(provenance, dict) and provenance.get("single_camera") is True:
+        dataset_name = provenance.get("name")
+        if dataset_name and all(source == dataset_name for source in sources):
+            return "shared", "single_camera_dataset"
+    if all(source == "import" for source in sources) and all(cameras):
+        identities = {json.dumps(cam, sort_keys=True) for cam in cameras}
+        if len(identities) == 1:
+            return "shared", "matching_camera_exif"
+        return "auto", "mixed_camera_exif"
+    return "auto", "unknown_or_mixed_photo_sources"
+
+
 def shared_retry_reason(camera_mode, image_sizes, attempt, focal_lengths=()):
     """Return why an automatic shared-intrinsics retry is or is not safe."""
     if camera_mode != "auto":
@@ -655,6 +704,7 @@ def estimate_scene(
     camera_mode="auto",
     matching_mode="exhaustive",
     sequential_overlap=10,
+    auto_single_camera_reason: str | None = None,
 ):
     import pycolmap
 
@@ -666,62 +716,123 @@ def estimate_scene(
     if len(image_names) < 3:
         raise RuntimeError("至少需要 3 张 JPEG 照片才能恢复三维场景。")
 
-    primary = _map_scene(
-        images,
-        work,
-        progress,
-        image_names,
-        camera_mode=camera_mode,
-        matching_mode=matching_mode,
-        sequential_overlap=sequential_overlap,
-    )
-    if primary["model"] is None:
-        raise RuntimeError(
-            "照片之间没有建立可靠的三维关联。请增加重叠视角、平移拍摄，并避免反光和纯色表面。"
+    if camera_mode == "auto" and auto_single_camera_reason:
+        primary = _map_scene(
+            images,
+            work,
+            progress,
+            image_names,
+            camera_mode="shared",
+            matching_mode=matching_mode,
+            sequential_overlap=sequential_overlap,
         )
-    selected = primary
-    image_sizes, focal_lengths = _image_metadata(image_paths)
-    retry = {
-        "attempted": False,
-        "selected": False,
-        "reason": shared_retry_reason(
-            camera_mode, image_sizes, primary["summary"], focal_lengths
-        ),
-        "focal_length_35mm": sorted({focal for focal in focal_lengths if focal}),
-        "auto": primary["summary"],
-    }
-    if retry["reason"] is None:
-        retry_root = work / "shared-retry"
-        progress("sfm", 0.28, "自动定位不足，尝试同镜头内参")
+        image_sizes, focal_lengths = _image_metadata(image_paths)
+        total_images = len(image_names)
+        coverage = (
+            primary["summary"]["registered_images"] / max(total_images, 1)
+            if primary["model"] is not None
+            else 0.0
+        )
+        retry = {
+            "attempted": False,
+            "selected": False,
+            "reason": auto_single_camera_reason,
+            "focal_length_35mm": sorted({focal for focal in focal_lengths if focal}),
+            "auto": None,
+            "shared": primary["summary"],
+        }
+        selected = primary
+        if primary["model"] is None or coverage < AUTO_SHARED_RETRY_COVERAGE:
+            fallback_root = work / "auto-fallback"
+            progress("sfm", 0.28, "共享内参定位不足，回退自动相机内参")
 
-        def retry_progress(stage, fraction, message):
-            progress(stage, 0.28 + fraction * 0.08, f"同镜头重试：{message}")
+            def fallback_progress(stage, fraction, message):
+                progress(stage, 0.28 + fraction * 0.08, f"自动内参回退：{message}")
 
-        try:
-            candidate = _map_scene(
-                images,
-                retry_root,
-                retry_progress,
-                image_names,
-                camera_mode="shared",
-                feature_source=work / "database.db",
-                matching_mode=matching_mode,
-                sequential_overlap=sequential_overlap,
+            try:
+                fallback = _map_scene(
+                    images,
+                    fallback_root,
+                    fallback_progress,
+                    image_names,
+                    camera_mode="auto",
+                    feature_source=work / "database.db"
+                    if (work / "database.db").is_file()
+                    else None,
+                    matching_mode=matching_mode,
+                    sequential_overlap=sequential_overlap,
+                )
+                retry.update(attempted=True, auto=fallback["summary"])
+                if fallback["model"] is not None and (
+                    primary["model"] is None
+                    or fallback["summary"]["registered_images"]
+                    > primary["summary"]["registered_images"]
+                ):
+                    selected = fallback
+                    retry.update(selected=True, reason="auto_fallback_selected")
+            except RuntimeError as error:
+                retry.update(attempted=True, auto={"error": str(error)[:240]})
+        if selected["model"] is None:
+            raise RuntimeError(
+                "照片之间没有建立可靠的三维关联。请增加重叠视角、平移拍摄，并避免反光和纯色表面。"
             )
-            retry.update(attempted=True, shared=candidate["summary"])
-            if candidate["model"] is not None and prefer_shared_attempt(
-                primary["summary"], candidate["summary"]
-            ):
-                selected = candidate
-                retry.update(selected=True, reason="shared_model_selected")
-            else:
-                retry["reason"] = "shared_candidate_not_better"
-        except RuntimeError as error:
-            retry.update(
-                attempted=True,
-                reason="shared_retry_failed",
-                shared={"error": str(error)[:240]},
+    else:
+        primary = _map_scene(
+            images,
+            work,
+            progress,
+            image_names,
+            camera_mode=camera_mode,
+            matching_mode=matching_mode,
+            sequential_overlap=sequential_overlap,
+        )
+        if primary["model"] is None:
+            raise RuntimeError(
+                "照片之间没有建立可靠的三维关联。请增加重叠视角、平移拍摄，并避免反光和纯色表面。"
             )
+        selected = primary
+        image_sizes, focal_lengths = _image_metadata(image_paths)
+        retry = {
+            "attempted": False,
+            "selected": False,
+            "reason": shared_retry_reason(
+                camera_mode, image_sizes, primary["summary"], focal_lengths
+            ),
+            "focal_length_35mm": sorted({focal for focal in focal_lengths if focal}),
+            "auto": primary["summary"],
+        }
+        if retry["reason"] is None:
+            retry_root = work / "shared-retry"
+            progress("sfm", 0.28, "自动定位不足，尝试同镜头内参")
+
+            def retry_progress(stage, fraction, message):
+                progress(stage, 0.28 + fraction * 0.08, f"同镜头重试：{message}")
+
+            try:
+                candidate = _map_scene(
+                    images,
+                    retry_root,
+                    retry_progress,
+                    image_names,
+                    camera_mode="shared",
+                    feature_source=work / "database.db",
+                    matching_mode=matching_mode,
+                    sequential_overlap=sequential_overlap,
+                )
+                retry.update(attempted=True, shared=candidate["summary"])
+                if candidate["model"] is not None and prefer_shared_attempt(
+                    primary["summary"], candidate["summary"]
+                ):
+                    selected = candidate
+                    retry.update(selected=True, reason="shared_model_selected")
+                else:
+                    retry["reason"] = "shared_candidate_not_better"
+            except RuntimeError as error:
+                retry.update(
+                    attempted=True,
+                    reason="shared_retry_failed",
+                    shared={"error": str(error)[:240]},
+                )
     best = selected["model"]
     summary = selected["summary"]
     total = summary["input_images"]
@@ -734,9 +845,9 @@ def estimate_scene(
     chosen = work / "chosen"
     chosen.mkdir(exist_ok=True)
     best.write(chosen)
-    retry_root = work / "shared-retry"
-    if retry_root.exists():
-        shutil.rmtree(retry_root)
+    for extra_root in (work / "shared-retry", work / "auto-fallback"):
+        if extra_root.exists():
+            shutil.rmtree(extra_root)
     undistorted = work / "undistorted"
     progress("sfm", 0.36, "去畸变并准备训练照片")
     pycolmap.undistort_images(

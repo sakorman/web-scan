@@ -2,6 +2,46 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-24
+
+### 为单一固定相机采集的 `auto` 模式自动启用共享 `RADIAL` 镜头内参
+
+`camera_mode="auto"` 原先对同镜头视频帧、相机连拍与同机定焦照片均按每帧分配独立 `SIMPLE_RADIAL`（仅靠 `1` 阶径向畸变且各自拟合焦距），导致广角实拍边缘弯曲与连续序列轨迹漂移。三场景共 18 次冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 交错 `ABBAAB` 证实，`SINGLE + RADIAL` 在 `TUM desk` 将建图由 `17.26 → 14.25 s`、96 帧 Sim3 中心 RMSE 从 `2.4397 → 2.0922 cm`（`−14.2%`，旋转 `1.3035° → 1.2174°`）、原始域留出 **3/3** 提升（均值 `+0.138 dB / +0.00254 SSIM`）；`ETH3D pipes` 原始域 `1024px` 提升 **`+2.293 dB / +0.04730 SSIM`**（`3/3`，重投影 `−31.7%`）；`ETH3D office` 提升 **`+0.589 dB / +0.02017 SSIM`**（SSIM `3/3` 全正，重投影 `−20.6%`），且 `pipes`/`office` 高斯数微降 `0.4%–1.6%`。
+
+在 `webscan/image_metadata.py`、`webscan/api.py`、`webscan/samples.py`、`webscan/reconstruction.py`、`webscan/sfm.py`、`webscan/worker.py` 与 `src/main.ts` 接入保守判定 `resolve_camera_mode()`：仅当同尺寸且无焦距冲突的采集可由**单段视频批次、浏览器拍照流、单一相机数据集或一致的机身+焦距 EXIF** 证实时直接选用 `shared / RADIAL`（并附低于 `90%` 注册率自动回退 `auto` 与独立 SfM 缓存键）；缺少 EXIF 或来源混杂照片仍保守保持 `AUTO / SIMPLE_RADIAL`。端到端 `eth3d-pipes` 实测 `98.4 s` 完成 `14/14` 全定位与 `69,709` 高斯输出，无头 Chrome 验证质量报告展示与 `0` 运行时异常。[实测与截图](docs/ROUND29-SINGLE-RADIAL-20261224.md) · [COLMAP Camera Models](https://github.com/colmap/colmap/blob/3.13.0/doc/cameras.rst)
+
+### 放弃在 `1024px` 融合精细档提高 `--opac-loss-weight 1e-8` 等四组超参
+
+基于 `5f53697` 在三场景 `c2751ba` SfM 上筛查 `--ssim-weight 0.25`、`--lr-opac 0.005`、`--lr-mean 3e-5 --lr-mean-end 1.5e-6` 与 `--opac-loss-weight 1e-8`，前三者均使 `tum_desk` 降 PSNR/提耗时或令 `pipes`/`office` 点数膨胀 `+6.9%–9.6%`；而 `--opac-loss-weight 1e-8` 在首轮不增点数下取得三场景全正结果（`+0.176 / +0.472 / +0.273 dB`）。但随后 18 次三场景交错 `ABBAAB` 复核中，`tum_desk` 均值退化 `−0.1141 dB`、`office` 有 2/3 配对 SSIM 为负（`−0.00095 / −0.00295`）、`pipes` 正均值主要源于基线自身 `15.3–18.3 dB` 随机摆动且 `pair1` 回落 `−1.2231 dB`。均未通过无退化复核，维持 Brush 默认超参。[实测与截图](docs/ROUND28-20261224.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃在连续序列启用无回环 `sequential` 顺序匹配
+
+在 96 帧连续扫拍 `TUM desk` 上，对 `webscan/reconstruction.py` 已实现但未接入主路径的 `match_images(mode="sequential", overlap=20, quadratic_overlap=True, loop_detection=False)` 执行三对交错 `ABBAAB` 端到端冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 对照。`sequential` 虽维持 `96/96` 注册、将 SfM 与端到端分别缩至 `18.69 s`（`−46.1%`）与 `107.67 s`（`−16.5%`）、且 Sim3 轨迹均值从 `2.4445 cm / 1.3168°` 降至 `2.3270 cm / 1.2197°`，但因无回环检测丢失 `14.9%` 跨回环稀疏锚点（`16,345 → 13,917`），导致首尾重访视角渲染出现轻度重影与糊边，原始域 `512px` 留出 **3/3** 配对 PSNR（`−0.228 / −0.253 / −0.457 dB`）与 SSIM（`−0.00445 / −0.00309 / −0.00309`）全部退化。不接入主路径，维持默认 `exhaustive`。[实测与截图](docs/ROUND27-20261224.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/feature/pairing.h)
+
+### 放弃收紧 COLMAP RANSAC/比率及 Brush 1024 融合学习率/噪声超参
+
+围绕 `5f53697` 继续核查两项候选方向：SfM 侧实测 `sift.max_ratio=0.75` 使 `pipes` 丢视角（`14/14 → 12/14`），`ransac.max_num_trials=2000/5000` 与 `confidence=0.99` 仅缩减匹配 `0.3–0.5 s` 且在 `tum_desk`/`office` 升高建图耗时或定位误差，表明 `tum_desk` `12.7 s` 匹配瓶颈在 FLANN 近邻查询本身；`1024px / 6,000 步` `brush_app_fused` 侧筛查 `--lr-scale 0.007 --lr-scale-end 0.004`、`--lr-rotation 0.0005`、`--lr-coeffs-dc 0.003` 与 `--mean-noise-weight 80`，四组在 `tum_desk`（`−0.149` 至 `−0.410 dB`，SSIM 全负）与 `office`（`−0.210` 至 `−0.609 dB`）均劣于默认参数。全部放弃，维持现状。[实测记录](docs/ROUND26-20261224.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃修改 COLMAP 局域 BA / 特征阈值及 Brush `1024px` 融合细化/导出频率
+
+围绕 `5f53697` 分别复核 SfM 与 `1024px / 6,000 步` `brush_app_fused` 多组候选：SfM 侧试测 `ba_global_max_num_iterations=25`、`ba_local_num_images=4`、`ba_local_max_refinements=1`、`ba_local_max_num_iterations=15`、`sift.darkness_adaptivity=True` 与 `sift.peak_threshold=0.004`，均因 `tum_desk` 建图无提速或轨迹/重投影回退未采用；`1024px` 融合侧两轮筛查 `--refine-every 200/150`、`--growth-stop-iter 5400`、`--growth-select-fraction 0.15` 与 `--mean-noise-weight 20` 均在 `pipes` 上出现 `−0.622` 至 `−1.825 dB` 退化；随后对可减少 `79%–88%` 临时 PLY 写出的 `--export-every 6000` 完成三场景 18 次交错 `ABBAAB` 实测，仅 `tum_desk` 均值快 `3.29 s`（`96.39 → 93.10 s`，但 `3/3` SSIM 微负、均值 `−0.00151`），`pipes` / `office` 仅快 `0.34 / 0.25 s` 且 `office` 均值降至 `−0.298 dB / −0.00293 SSIM`，均未通过无退化门槛。[实测与截图](docs/ROUND25-20261224.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+## 2026-12-23
+
+### 放弃在 `1024px` 融合精细档调整 `--growth-grad-threshold 5e-5` 等四组 Brush 超参
+
+基于 `5f53697` 已合入的 `1024px / 6,000 步` `brush_app_fused` 路径，在三场景固定 `c2751ba` SfM 上筛查 `--aux-loss-time 1.0`、`--growth-grad-threshold 5e-5`、`--lr-opac 0.02` 与 `--growth-stop-iter 4200`；随后对首轮减少 `7.3%–13.1%` 高斯且在 `office` 提升 `+0.803 dB` 的 `--growth-grad-threshold 5e-5` 完成 12 次完整 ABBA 复核。`--growth-grad-threshold 5e-5` 虽使 `tum_desk` 耗时 `98.50 → 93.87 s`、留出基本持平（`+0.017 dB / −0.00039 SSIM`），但 `pipes` 两对 ABBA 均显著退化（`−1.902 / −1.997 dB`、`−0.01111 / −0.00839 SSIM`），`office` 双对均值亦微降（`−0.107 dB / −0.00056 SSIM`）。四项候选均未采用，维持 Brush 默认超参。[实测与截图](docs/FUSED-1024-KNOBS-20261223.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃限制 SIFT 单方向特征 `max_num_orientations=1`
+
+基于 `c2751ba` 核对将 COLMAP `extract_features` 中 `sift.max_num_orientations` 从默认 `2` 降至 `1`（另在 `tum_desk` 预检 `ExhaustivePairingOptions.block_size=100/128` 相比 `50` 仅处于测量波动范围且增加内存，未展开）。三场景各四次 ABBA 冷启动与 512px `brush_app_fused` 实测中，`max_num_orientations=1` 保持全定位并将 `tum_desk` 完整 SfM 从 `39.180` 缩至 `29.957 s`（`−23.5%`）、峰值降至 `2,011.2 MiB`，但稀疏点数减少 `11.0%–15.4%`，三场景重投影误差均上升，`tum_desk` 96 帧 Sim3 中心 RMSE 从 `2.4410` 退化至 `2.4967 cm`（旋转中位 `1.3050° → 1.3481°`）且两对 512 原始域 PSNR 均降（`−0.068 / −0.088 dB`），`office` 均值亦微降（`−0.032 dB`）。维持默认 `max_num_orientations=2`。[实测数据](docs/SIFT-ORI1-20261223.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/feature/sift.h)
+
+## 2026-12-22
+
+### 暂不在 `1600px` 档位启用 Metal 融合 RGB 损失
+
+基于 `c2751ba` SfM 在 `1600px / 6,000 步 / 15 万上限` 原生分辨率（`1600×1067`）对 `ETH3D pipes` 与 `office` 执行四次 ABBA 串行实测（TUM `desk` 原图仅 `630×472`，`1024` 与 `1600` 训练口径相同）。`brush_app_fused` 虽将训练均速从 `482.22 / 466.16 s` 缩短至 `215.61 / 208.02 s`（**`2.24×`**）并将峰值 footprint 压低 `615–919 MiB`，`pipes` 1600px 对齐均值 `+0.194 dB / −0.00176 SSIM`，但 `office` 两对 ABBA 均退化（`pair1 −0.809 dB / −0.00551 SSIM`，`pair2 −0.363 dB / −0.00486 SSIM`），主要集中于 `DSC_0231` 白墙暗色斑块（两对分别 `−2.328 / −2.213 dB`）与 `DSC_0242` 前景（`−0.01456 / −0.01231 SSIM`）。维持 `webscan/brush.py` 仅在 `(512, 1024)` 启用融合引擎，`1600px` 保留原版 `brush_app`。[实测与截图](docs/BRUSH-FUSED-1600-20261222.md) · [上轮提交 `5f53697`](https://github.com/sakorman/web-scan/commit/5f53697)
+
 ## 2026-12-21
 
 ### 默认 1024 长边精细档启用 Metal 融合 RGB 损失

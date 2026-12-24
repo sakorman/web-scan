@@ -22,6 +22,7 @@ class PhotoSample:
         "EXIF orientation; resize to 1600px long edge; JPEG quality 95; "
         "preserve valid 35mm focal-length hint"
     )
+    single_camera: bool = True
 
     @property
     def id(self):
@@ -49,6 +50,7 @@ class PhotoSample:
             "images": self.count,
             "type": "real indoor multiview dataset",
             "preprocessing": self.preprocessing,
+            "single_camera": self.single_camera,
         }
 
 

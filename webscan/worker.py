@@ -31,7 +31,7 @@ def run(root: Path, jid: str):
         store.update(jid, stage=stage, progress=fraction, message=message)
 
     try:
-        from .reconstruction import fixture_scene
+        from .reconstruction import fixture_scene, resolve_camera_mode
         from .sfm_cache import (
             cache_key,
             pipeline_signature,
@@ -62,11 +62,20 @@ def run(root: Path, jid: str):
 
             snapshot_inputs(work, session["id"], manifest)
             timings["input_validation_seconds"] = time.monotonic() - phase
+            provenance = None
+            if (source / "source.json").exists():
+                try:
+                    provenance = json.loads((source / "source.json").read_text())
+                except (OSError, ValueError):
+                    provenance = None
+            effective_camera_mode, camera_mode_reason = resolve_camera_mode(
+                config.get("camera_mode", "auto"), manifest, provenance
+            )
             snapshot_key = cache_key(
                 manifest,
                 {
                     **pipeline_signature(),
-                    "camera_mode": config.get("camera_mode", "auto"),
+                    "camera_mode": effective_camera_mode,
                 },
             )
             cache = source / "cache" / "sfm" / snapshot_key
@@ -81,22 +90,22 @@ def run(root: Path, jid: str):
                     image = source / "images" / f"{frame['id']}.jpg"
                     shutil.copyfile(image, images / f"{index:04d}-{image.name}")
                 progress("sfm", 0.08, "在独立进程中求解相机位姿")
-                result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-m",
-                        "webscan.sfm",
-                        "--images",
-                        str(images),
-                        "--work",
-                        str(work / "sfm"),
-                        "--data",
-                        str(store.root),
-                        "--job",
-                        jid,
-                    ],
-                    timeout=1800,
-                )
+                sfm_cmd = [
+                    sys.executable,
+                    "-m",
+                    "webscan.sfm",
+                    "--images",
+                    str(images),
+                    "--work",
+                    str(work / "sfm"),
+                    "--data",
+                    str(store.root),
+                    "--job",
+                    jid,
+                ]
+                if effective_camera_mode == "shared" and config.get("camera_mode", "auto") == "auto":
+                    sfm_cmd.extend(["--single-camera-reason", camera_mode_reason])
+                result = subprocess.run(sfm_cmd, timeout=1800)
                 if result.returncode:
                     raise RuntimeError(
                         "COLMAP 未能恢复场景。请查看任务日志，检查照片重叠、纹理与清晰度。"
@@ -187,15 +196,22 @@ def run(root: Path, jid: str):
                 f"{len(priority['priority_views'])} 张已定位照片同时出现稀疏支撑偏低和图像细节偏低；"
                 "请优先结合原图复查，并按实际情况补拍相邻过渡视角。"
             )
-        if scene.get("camera_mode_effective") not in (None, scene.get("camera_mode")):
-            retry = scene.get("camera_mode_retry", {})
-            auto = retry.get("auto", {})
-            shared = retry.get("shared", {})
-            warnings.append(
-                "自动模式改用同镜头内参："
-                f"定位 {auto.get('registered_images', 0)}/{auto.get('input_images', 0)}"
-                f" → {shared.get('registered_images', 0)}/{shared.get('input_images', 0)}。"
-            )
+        retry = scene.get("camera_mode_retry") or {}
+        if retry.get("attempted") and scene.get("camera_mode_effective") not in (None, scene.get("camera_mode")):
+            auto = retry.get("auto", {}) or {}
+            shared = retry.get("shared", {}) or {}
+            if scene.get("camera_mode_effective") == "shared":
+                warnings.append(
+                    "自动模式改用同镜头内参："
+                    f"定位 {auto.get('registered_images', 0)}/{auto.get('input_images', 0)}"
+                    f" → {shared.get('registered_images', 0)}/{shared.get('input_images', 0)}。"
+                )
+            elif scene.get("camera_mode_effective") == "auto":
+                warnings.append(
+                    "共享内参定位不足，已回退自动相机内参："
+                    f"定位 {shared.get('registered_images', 0)}/{shared.get('input_images', 0)}"
+                    f" → {auto.get('registered_images', 0)}/{auto.get('input_images', 0)}。"
+                )
         report.update(
             seconds=round(time.monotonic() - started, 2),
             pose_source=scene["pose_source"],

@@ -1,5 +1,9 @@
 # 测试记录
 
+## 单相机 `auto` 自动共享 `RADIAL` 内参回归与端到端验收 · 2026-12-24
+
+在 `tests/test_camera_fallback.py` 新增 `camera_exif_identity()`、`resolve_camera_mode()`（覆盖单段视频、相机连拍、单机样本、一致/冲突 EXIF、缺 EXIF、混尺寸与回退逻辑）、`estimate_scene()` 单相机直通与 `<90%` 自动回退及 `TestClient` 端到端清单解析测试。隔离端口 `8791` 实测 `eth3d-pipes` 默认 `camera_mode="auto"` `1024px / 6,000 步` 融合重建：`98.4 s` 完成 `14/14`（`RADIAL`，重投影 `0.5819 px`、`69,709` 高斯），无头 Chrome 核对 `1280×720` / `390×844` 页面、质量报告展示与 `0` 运行时异常。[实测报告](ROUND29-SINGLE-RADIAL-20261224.md)
+
 ## 1024 长边融合损失启用与回归 · 2026-12-21
 
 在 `tests/test_brush_completion.py` 更新 Metal 融合引擎选择矩阵覆盖 `512`（启用）、`1024`（启用）与 `1600`（维持原版），验证主工作区 `PYTHONPATH=. .venv/bin/pytest -q` `409 passed, 1 skipped`、前端 `28 passed`、`tsc --noEmit` 与生产构建通过（同步工作树 `405 passed, 1 skipped`、`25` 项前端与构建全通过）。22 次串行 `1024px / 6,000 步` 实测全部产出完整 SH3 PLY 与留出渲染，三场景提速 `1.49×–2.09×` 且峰值 footprint 下降；本地 `http://127.0.0.1:8787` 服务与无头 Chrome `1280×720` / `390×844` 页面、三维画布与零控制台异常均通过。[实测报告](BRUSH-FUSED-1024-20261221.md)

@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 单相机采集自动共享 `RADIAL` 镜头内参 · 2026-12-24
+
+对可由元数据证实为单一固定相机拍摄的 `camera_mode="auto"` 采集（单段视频流、浏览器连续拍照、显式单机样本或完全一致的机身与焦距 EXIF），在 `worker.py` 与 `reconstruction.py` 直接采用 `CameraMode.SINGLE + RADIAL`（保留 `<90%` 自动回退保护，混合来源或无 EXIF 图库仍保守维持 `AUTO`）。`TUM desk` 三对交错 `ABBAAB` 中 96 帧建图从 `17.26 → 14.25 s`（总 SfM `35.09 → 32.74 s`）、Sim3 中心 RMSE 改善 `−14.2%`（`2.440 → 2.092 cm`）；`pipes` 与 `office` 在 `1024px` 融合路径分别取得 `+2.293 dB / +0.04730 SSIM` 与 `+0.589 dB / +0.02017 SSIM` 留出改善，点数微降 `0.4%–1.6%`。[实测报告](ROUND29-SINGLE-RADIAL-20261224.md)
+
 ## 默认 1024 长边精细档启用 Metal 融合 RGB 损失 · 2026-12-21
 
 基于 `c2751ba` 三场景冷启动 SfM 完成 22 次串行交错实测（`6,000` 步 / `1024` 长边 / `15` 万高斯上限，`tum_desk` 与 `pipes` 各 3 对、`office` 5 对），确认已安装的 Apple Silicon `brush_app_fused`（`WEBSCAN_FUSED_LOSS=1`）将默认精细档训练均值从 `148.68 / 198.55 / 196.45 s` 分别缩短至 `99.72 / 100.68 / 94.11 s`（加速比 **`1.49× / 1.97× / 2.09×`**），三场景总进程峰值 footprint 同步下降 `102.7–206.3 MiB`，且对齐留出均无系统性退化（`tum_desk −0.044 dB / −0.00002`、`pipes +0.577 dB / +0.00665`、`office +0.142 dB / −0.00001`）。已在 `webscan/brush.py` 将融合引擎启用条件扩展为 `resolution in (512, 1024)`，保留 `WEBSCAN_FUSED_LOSS=0` 开关与 `1600px` 原版路径。[完整实测](BRUSH-FUSED-1024-20261221.md)

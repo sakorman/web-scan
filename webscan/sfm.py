@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--job", required=True)
+    parser.add_argument("--single-camera-reason", default=None)
     args = parser.parse_args()
     store = Store(args.data)
 
@@ -25,6 +26,7 @@ def main():
         args.work,
         progress,
         store.job(args.job)["config"].get("camera_mode", "auto"),
+        auto_single_camera_reason=args.single_camera_reason,
     )
     result = {
         **scene,
