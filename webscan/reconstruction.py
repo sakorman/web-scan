@@ -24,19 +24,23 @@ IMAGE_DETAIL_OUTLIER_RATIO = 0.25
 IMAGE_DETAIL_MAX_LONG_EDGE = 512
 REPROJECTION_OUTLIER_RATIO = 1.3
 MIN_REPROJECTION_OBSERVATIONS = 12
+SHARED_OPENCV_MIN_IMAGES = 48
 
 
-def camera_model_for_mode(camera_mode):
+def camera_model_for_mode(camera_mode, image_count=None):
     """Choose the least complex intrinsics model appropriate for this mode.
 
     Automatic imports may combine photos from different devices, so they keep
-    COLMAP's one-parameter SIMPLE_RADIAL initialization.  The explicit shared
-    mode is only available for a single, fixed lens and can safely estimate the
-    second radial term.  This is intentionally not an image-quality setting.
+    COLMAP's one-parameter SIMPLE_RADIAL initialization.  The shared mode keeps
+    RADIAL on sparse view sets (<48 images) to avoid overfitting fx/fy and
+    tangential terms, and enables OPENCV on denser single-camera sequences
+    (>=48 images) where aspect and decentering are well constrained.
     """
     if camera_mode == "auto":
         return "SIMPLE_RADIAL"
     if camera_mode == "shared":
+        if image_count is not None and image_count >= SHARED_OPENCV_MIN_IMAGES:
+            return "OPENCV"
         return "RADIAL"
     raise ValueError(f"不支持的相机模式：{camera_mode}")
 
@@ -626,7 +630,7 @@ def _map_scene(
         if camera_mode == "shared"
         else pycolmap.CameraMode.AUTO
     )
-    camera_model = camera_model_for_mode(camera_mode)
+    camera_model = camera_model_for_mode(camera_mode, image_count=len(image_names))
     with pycolmap.Database.open(db):
         pass
     pycolmap.import_images(

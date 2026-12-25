@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 密集单相机采集（`>= 48` 帧）自动启用 `OPENCV` 内参 · 2026-12-25
+
+在 `webscan/reconstruction.py` 的 `camera_model_for_mode(camera_mode, image_count=None)` 对 `shared` 且 `>= 48` 帧的密集单相机输入采用 `OPENCV`（`< 48` 帧维持 `RADIAL`）。三对 `ABBAAB` 冷启动实测中，`TUM desk` SfM 增加 `+3.15 s`（`32.33 → 35.48 s`），被下游 `1024px` 融合 GPU 缩短 `−4.08 s`（`95.30 → 91.22 s`）抵消，端到端略快 `−0.92 s`（`127.63 → 126.71 s`）；`TUM xyz` SfM 增加 `+4.47 s`（`65.38 → 69.85 s`）、GPU 缩短 `−1.15 s`（`74.43 → 73.28 s`），端到端 `+3.32 s`。两场景分别获得 `+0.2604 dB / −25.6% RMSE` 与 `+0.0849 dB / −22.4% RMSE / −51.5% rot` 实测提升。[实测报告](ROUND34-20261225.md)
+
 ## 单相机采集自动共享 `RADIAL` 镜头内参 · 2026-12-24
 
 对可由元数据证实为单一固定相机拍摄的 `camera_mode="auto"` 采集（单段视频流、浏览器连续拍照、显式单机样本或完全一致的机身与焦距 EXIF），在 `worker.py` 与 `reconstruction.py` 直接采用 `CameraMode.SINGLE + RADIAL`（保留 `<90%` 自动回退保护，混合来源或无 EXIF 图库仍保守维持 `AUTO`）。`TUM desk` 三对交错 `ABBAAB` 中 96 帧建图从 `17.26 → 14.25 s`（总 SfM `35.09 → 32.74 s`）、Sim3 中心 RMSE 改善 `−14.2%`（`2.440 → 2.092 cm`）；`pipes` 与 `office` 在 `1024px` 融合路径分别取得 `+2.293 dB / +0.04730 SSIM` 与 `+0.589 dB / +0.02017 SSIM` 留出改善，点数微降 `0.4%–1.6%`。[实测报告](ROUND29-SINGLE-RADIAL-20261224.md)

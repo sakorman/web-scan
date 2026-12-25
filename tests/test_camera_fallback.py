@@ -68,7 +68,12 @@ def test_shared_retry_needs_better_coverage_points_and_bounded_error():
 
 def test_camera_model_keeps_auto_conservative_and_uses_shared_lens_capacity():
     assert camera_model_for_mode("auto") == "SIMPLE_RADIAL"
+    assert camera_model_for_mode("auto", image_count=96) == "SIMPLE_RADIAL"
     assert camera_model_for_mode("shared") == "RADIAL"
+    assert camera_model_for_mode("shared", image_count=26) == "RADIAL"
+    assert camera_model_for_mode("shared", image_count=47) == "RADIAL"
+    assert camera_model_for_mode("shared", image_count=48) == "OPENCV"
+    assert camera_model_for_mode("shared", image_count=96) == "OPENCV"
     with pytest.raises(ValueError, match="不支持的相机模式"):
         camera_model_for_mode("per-photo")
 

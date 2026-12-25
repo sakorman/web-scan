@@ -2,6 +2,30 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-25
+
+### 密集单相机采集（`>= 48` 帧）自动启用 `OPENCV` 共享镜头内参
+
+`camera_mode="shared"` 原先对所有单相机采集统一采用 `RADIAL`（强迫 `fx == fy` 且 `p1 = p2 = 0`）。虽然第 30 轮验证了在 14 张 `ETH3D pipes` 等稀疏视图上全局启用 `OPENCV` 会过拟合非方焦距，但在 96 帧连续扫拍实测中，`RADIAL` 忽略的非方像元与切向偏心误差会持续耦合进相机轨迹与重投影残差。针对该问题，在 `webscan/reconstruction.py` 的 `camera_model_for_mode(camera_mode, image_count=None)` 为 `shared` 且 `image_count >= 48` 的密集单相机采集自动启用 `OPENCV`（稀疏 `< 48` 帧仍保持 `RADIAL`，`auto` 仍保持 `SIMPLE_RADIAL`，并保留 `< 90%` 自动回退保护）。
+
+两场景共 12 次冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 严格交错 `ABBAAB` 与 `512px` 原图域对齐留出确认：`TUM freiburg1_desk`（96 帧）Sim3 中心 RMSE 改善 **`−25.6%`**（`2.085 → 1.551 cm`，旋转 `1.204° → 1.097°`），GPU 训练提速 `-4.08 s` 使端到端微降（`127.63 → 126.71 s`），`0%` 点数膨胀（`150k`）且原图域留出 **`+0.2604 dB / +0.00411 SSIM`**（**3/3 全正**）；`TUM freiburg1_xyz`（96 帧）Sim3 中心 RMSE 改善 **`−22.4%`**（`1.237 → 0.960 cm`），旋转中位误差大幅下降 **`−51.5%`**（`2.466° → 1.195°`），原图域留出 **`+0.0849 dB / +0.00360 SSIM`**（**3/3 全正**）。通过全部 Python 单元/回归（`409 passed, 1 skipped`）、前端单测（`25 passed`）、`vite build` 及隔离 HTTP+Worker+Chrome E2E 验收。代价为密集 SfM BA 增耗 `+3.15` 至 `+4.47 s`，且稀疏 `<48` 帧因阈值保护不受影响；下一步排查稀疏实拍的 SIFT 特征召回率提升空间。[实测与截图](docs/ROUND34-20261225.md) · [COLMAP Camera Models](https://github.com/colmap/colmap/blob/3.13.0/doc/cameras.rst)
+
+### 放弃提高增量全局 BA 触发步比 `ba_global_frames/points_ratio = 1.30`
+
+针对 [`5a05005`](https://github.com/sakorman/web-scan/commit/5a05005) `SINGLE + RADIAL` 在探针中缩减 `tum_desk` 建图耗时约 `25%` 的 `ba_global_frames_ratio = ba_global_points_ratio = 1.30`，完成三场景 18 次冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 交错 `ABBAAB` 复核：`tum_desk` SfM 建图由 `14.26 → 10.68 s`（SfM 总耗时 `33.02 → 29.21 s`，Sim3 中心误差 `2.0961 → 2.0839 cm`），但下游留出原图像素 PSNR 在三场景均值全部回落（`tum_desk −0.0287 dB`、`pipes −0.5283 dB`、`office −0.1794 dB`），且 `pipes`/`office` 重投影升至 `0.5808 / 0.7035 px`。不满足零退化门槛，维持 COLMAP 默认 `1.10`。[实测记录](docs/ROUND33-20261225.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃在 `origin/main`（`5a05005`）微调 `--scale-loss-weight 5e-8`、`--ssim-weight 0.25` 与 `--growth-grad-threshold 3.6e-5`
+
+直接基于干净 `origin/main`（[`5a05005`](https://github.com/sakorman/web-scan/commit/5a05005)）默认 `1024px / 6,000 步` `brush_app_fused`（Brush 0.3.0 原生默认 `4e-5 / 0.10 / 20 / 0.20`）串行筛查四项单轴候选：`--scale-loss-weight 5e-8`、`--ssim-weight 0.25 --growth-grad-threshold 4.4e-5`、`--growth-grad-threshold 3.6e-5` 与 `--lr-opac 0.007`。四组在 `tum_desk`（`−0.043` 至 `−0.337 dB`）、`pipes`（`−1.098` 至 `−2.318 dB`）与 `office`（`−0.504` 至 `−1.376 dB`）的原图像素留出 PSNR 上均劣于 `5a05005` 原生基线（`23.75 / 20.47 / 22.07 dB`）且普遍增耗，维持 `origin/main` 现有 Brush 参数。[实测记录](docs/ROUND32-20261225.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃在 `1024px` 融合精细档增加 `--scale-loss-weight 1e-7`（基于本地 WIP 参数组）
+
+针对第 30 轮在本地扩展参数组（`3.2e-5 / 0.13 / 40 / 0.22`）筛查中使 `pipes`/`office` 分获 `+1.405 / +0.557 dB` 的 `--scale-loss-weight 1e-7`（Brush 默认 `1e-8`），在相同 `5a05005` `SINGLE + RADIAL` 三场景 SfM 上完成 18 次交错 `ABBAAB` 复核：`office` 3/3 微升（均值 `+0.0687 dB / +0.00262 SSIM`），`tum_desk` 基本持平微降（`−0.0180 dB / −0.00018 SSIM`），但 `pipes` 3/3 留出显著退化（`−1.8839 / −0.3489 / −1.0871 dB`，均值 `−1.1066 dB` / `−0.01288 SSIM`），证实此前单轮大幅收益源自基线 GPU 非确定性方差。放弃该候选。[实测记录](docs/ROUND31-20261225.md) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
+### 放弃在 `SINGLE + RADIAL` 上启用序列匹配、`OPENCV`/主点精修与 `3.2e-5 / 0.13 / 40 / 0.22` 加密超参组
+
+基于 [`5a05005`](https://github.com/sakorman/web-scan/commit/5a05005) 继续核查 SfM 与 `1024px / 6,000 步` 融合训练：SfM 侧，在 `SINGLE + RADIAL` 下重测 `tum_desk` `sequential(overlap=20/30, loop_detection=False)` 仍丢失 `14.7%` 跨环稀疏点（`16,394 → 13,981/13,972`）并使旋转中位误差由 `1.2253°` 恶化至 `1.8307°–1.8382°`；`SINGLE + OPENCV` 虽将 `tum_desk` Sim3 误差降至 `1.5562 cm / 1.1101°`，但在 14 视角 `pipes` 过拟合非方焦距（`fx=905.5 / fy=915.2`）并使重投影升至 `0.5929 px`（`RADIAL` `0.5768 px`）；`ba_refine_principal_point=True` 则导致 `tum_desk` 旋转漂移劣化至 `1.79°–1.98°`。3DGS 侧，`origin/main`（[`5a05005`](https://github.com/sakorman/web-scan/commit/5a05005)）默认使用 Brush 0.3.0 原生超参（`4e-5 / 0.10 / 20 / 0.20`），将其与本地扩增超参组（`--growth-grad-threshold 3.2e-5 --growth-select-fraction 0.13 --lr-coeffs-sh-scale 40 --ssim-weight 0.22`）完成 18 次三场景 `ABBAAB` 对照：扩展组虽在 `pipes`/`office` 提升留出 PSNR（`+0.4882 / +0.1763 dB`），但让 `pipes`/`office` 高斯点翻倍至 `150k` 上限、训练慢 `+8.3` 至 `+22.7 s` 且在 `tum_desk` 降低 `−0.1595 dB`，两组互有取舍，维持 `origin/main` 原生默认值。[实测与截图](docs/ROUND30-20261225.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0) · [Brush v0.3.0](https://github.com/ArthurBrussee/brush/blob/v0.3.0/crates/brush-train/src/config.rs)
+
 ## 2026-12-24
 
 ### 为单一固定相机采集的 `auto` 模式自动启用共享 `RADIAL` 镜头内参
