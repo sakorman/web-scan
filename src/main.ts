@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, hasActiveSessionJob, nextPollDelayMs, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -16,7 +16,7 @@ const drafts = new ReconstructionDrafts();
 const compactScreen = window.matchMedia('(max-width:760px)');
 const initialProject=new URLSearchParams(location.search).get('p');
 let sessions:Session[] = [], selected:Session|null = null, job:Job|null = null;
-let health:any = null, busy = false, polling = false, menuOpen = false, inspectorOpen = false, page = 0;
+let health:any = null, busy = false, polling = false, initialized = false, pollTimer = 0, menuOpen = false, inspectorOpen = false, page = 0;
 let cameraStream:MediaStream|null = null, captureTimer = 0, capturing = false, takingFrame = false;
 let sensor:any = null, sensorEnabled = false, navigationRequest = 0;
 let viewerCleanup:(()=>void)|null = null;
@@ -258,7 +258,7 @@ function bind(){
 }
 function setProjectUrl(id:string|null,jid?:string){const next=id?`${location.pathname}?p=${id}${jid?`&j=${jid}`:''}`:location.pathname;if(location.pathname+location.search!==next)history.pushState(null,'',next);}
 window.addEventListener('popstate',()=>{const id=new URLSearchParams(location.search).get('p');if(id&&/^[a-f0-9]{32}$/.test(id))void openSession(id,false);else goLibrary(false);});
-async function refreshList(){sessions=await api('/sessions');}
+async function refreshList(){sessions=await api('/sessions');schedulePoll();}
 async function openSession(id:string,updateUrl=true){
   if(busy||takingFrame)return;
   closeDialog();stopCamera();toggleRail(false);toggleInspector(false);
@@ -304,8 +304,11 @@ function goLibrary(updateUrl=true){
   render();
   if(id)focusLibraryCard(id,Math.max(index,0));
   void api<Session[]>('/sessions').then(updated=>{
-    if(selected || request!==navigationRequest || JSON.stringify(updated)===JSON.stringify(sessions))return;
-    sessions=updated;render();
+    if(selected || request!==navigationRequest)return;
+    const changed=JSON.stringify(updated)!==JSON.stringify(sessions);
+    sessions=updated;
+    if(changed)render();
+    schedulePoll();
   }).catch(error=>toast(error.message,true));
 }
 async function reconstruct(){
@@ -629,19 +632,44 @@ async function enableSensor(){
   try{const motion=DeviceMotionEvent as typeof DeviceMotionEvent&{requestPermission?:()=>Promise<string>};if(motion.requestPermission&&await motion.requestPermission()!=='granted')throw new Error('未获得传感器权限');window.addEventListener('devicemotion',event=>{sensor={timestamp_ms:performance.now(),acceleration:event.acceleration?{x:event.acceleration.x,y:event.acceleration.y,z:event.acceleration.z}:null,rotationRate:event.rotationRate?{alpha:event.rotationRate.alpha,beta:event.rotationRate.beta,gamma:event.rotationRate.gamma}:null};});sensorEnabled=true;showAdvanced();toast('已开启运动观测记录');}
   catch(error){toast((error as Error).message,true);}
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&capturing){stopCamera();render();toast('页面进入后台，拍摄已暂停');}});
-setInterval(async()=>{
-  if(polling||busy||capturing||document.querySelector('dialog[open]'))return;
+function schedulePoll(){
+  clearTimeout(pollTimer);
+  pollTimer=0;
+  if(!initialized)return;
+  const delay=nextPollDelayMs({
+    hidden:document.hidden,
+    hasActiveTarget:!!(selected&&active(job)),
+    hasActiveSessionJob:hasActiveSessionJob(sessions),
+  });
+  if(delay!==null){
+    pollTimer=window.setTimeout(()=>void pollTick(),delay);
+  }
+}
+async function pollTick(){
+  clearTimeout(pollTimer);
+  pollTimer=0;
+  if(document.hidden)return;
+  if(polling||busy||capturing||document.querySelector('dialog[open]')){schedulePoll();return;}
   const target=selected&&active(job)?{sessionId:selected.id,jobId:job!.id}:null;
-  if(selected&&!target)return;polling=true;
+  if(selected&&!target){schedulePoll();return;}
+  polling=true;
   try{
     if(target){
       const next:Job=await api(`/jobs/${target.jobId}`),current=()=>selected&&job?{sessionId:selected.id,jobId:job.id}:null;
       if(busy||!matchesJobTarget(target,current()))return;
       if(next.updated!==job!.updated){const updated:Session[]=await api('/sessions');if(busy||!matchesJobTarget(target,current())||document.querySelector('dialog[open]'))return;job=next;sessions=updated;render();}
     }else{const updated:Session[]=await api('/sessions');if(!busy&&!selected&&!document.querySelector('dialog[open]')&&JSON.stringify(updated)!==JSON.stringify(sessions)){sessions=updated;render();}}
-  }catch{/* Retain the last confirmed state during a connection interruption. */}finally{polling=false;}
-},1500);
+  }catch{/* Retain the last confirmed state during a connection interruption. */}finally{polling=false;schedulePoll();}
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    clearTimeout(pollTimer);
+    pollTimer=0;
+    if(capturing){stopCamera();render();toast('页面进入后台，拍摄已暂停');}
+    return;
+  }
+  if(initialized)void pollTick();
+});
 render();
 async function readHealth(){
   const response=await fetch('/api/health',{signal:AbortSignal.timeout(5000)});
@@ -654,12 +682,15 @@ async function readHealth(){
 
 async function initialize(){
   const request=navigationRequest;
-  const [status,list]=await Promise.allSettled([readHealth(),refreshList()]);
+  const [status,list]=await Promise.allSettled([readHealth(),api<Session[]>('/sessions')]);
   health=status.status==='fulfilled'?status.value:undefined;
+  if(list.status==='fulfilled')sessions=list.value;
   render();
   if(list.status==='rejected')toast('无法读取项目列表：'+list.reason.message,true);
   if(request===navigationRequest && initialProject && /^[a-f0-9]{32}$/.test(initialProject)){
     await openSession(initialProject,false);
   }
+  initialized=true;
+  schedulePoll();
 }
 void initialize();

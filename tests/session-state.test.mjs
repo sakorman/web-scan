@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, ACTIVE_POLL_INTERVAL_MS, IDLE_POLL_INTERVAL_MS, hasActiveSessionJob, nextPollDelayMs } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -161,5 +161,21 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /--cert\b/);
   assert.match(markup, /--key\b/);
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
+});
+
+test('hasActiveSessionJob detects queued or running jobs across sessions', () => {
+  assert.equal(hasActiveSessionJob([]), false);
+  assert.equal(hasActiveSessionJob([{ job: { status: 'succeeded' } }, { job: null }]), false);
+  assert.equal(hasActiveSessionJob([{ job: { status: 'failed' } }, { job: { status: 'queued' } }]), true);
+  assert.equal(hasActiveSessionJob([{ job: { status: 'succeeded' }, jobs: [{ status: 'running' }] }]), true);
+});
+
+test('nextPollDelayMs pauses when hidden, polls fast for active jobs, and backs off when idle', () => {
+  assert.equal(nextPollDelayMs({ hidden: true, hasActiveTarget: true, hasActiveSessionJob: true }), null);
+  assert.equal(nextPollDelayMs({ hidden: true, hasActiveTarget: false, hasActiveSessionJob: false }), null);
+  assert.equal(nextPollDelayMs({ hidden: false, hasActiveTarget: true, hasActiveSessionJob: false }), ACTIVE_POLL_INTERVAL_MS);
+  assert.equal(nextPollDelayMs({ hidden: false, hasActiveTarget: false, hasActiveSessionJob: true }), ACTIVE_POLL_INTERVAL_MS);
+  assert.equal(nextPollDelayMs({ hidden: false, hasActiveTarget: false, hasActiveSessionJob: false }), IDLE_POLL_INTERVAL_MS);
+  assert.ok(IDLE_POLL_INTERVAL_MS >= 15000 && IDLE_POLL_INTERVAL_MS <= 30000);
 });
 
