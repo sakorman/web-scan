@@ -361,6 +361,33 @@ def create_app(
             store.session_dir(sid) / "images" / f"{fid}.jpg", media_type="image/jpeg"
         )
 
+    @app.delete("/api/sessions/{sid}/frames/{fid}")
+    def delete_frame(sid: str, fid: str):
+        valid_id(sid)
+        valid_id(fid)
+        with store.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT status,kind FROM sessions WHERE id=?", (sid,)
+            ).fetchone()
+            if not row or row["status"] == "deleted":
+                raise HTTPException(404, "采集不存在")
+            if row["status"] != "capturing" or row["kind"] != "photos":
+                raise HTTPException(409, "采集已冻结，无法移除照片")
+            existing = db.execute(
+                "SELECT id FROM frames WHERE id=? AND session_id=?", (fid, sid)
+            ).fetchone()
+            if not existing:
+                raise HTTPException(404, "图片不存在")
+            db.execute(
+                "DELETE FROM frames WHERE id=? AND session_id=?", (fid, sid)
+            )
+            remaining = db.execute(
+                "SELECT COUNT(*) FROM frames WHERE session_id=?", (sid,)
+            ).fetchone()[0]
+        (store.session_dir(sid) / "images" / f"{fid}.jpg").unlink(missing_ok=True)
+        return {"deleted": True, "id": fid, "frame_count": remaining}
+
     @app.post("/api/sessions/{sid}/finalize")
     def finalize(sid: str, camera_mode: Literal["auto", "shared"] = "auto"):
         valid_id(sid)

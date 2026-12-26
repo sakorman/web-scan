@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, canRemoveCaptureFrame, nextPhotoIndexAfterRemove, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,15 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('canRemoveCaptureFrame and nextPhotoIndexAfterRemove handle editable captures cleanly', () => {
+  assert.equal(canRemoveCaptureFrame({ kind: 'photos', status: 'capturing' }), true);
+  assert.equal(canRemoveCaptureFrame({ kind: 'photos', status: 'ready' }), false);
+  assert.equal(canRemoveCaptureFrame({ kind: 'fixture', status: 'capturing' }), false);
+  assert.equal(canRemoveCaptureFrame({ kind: 'posed', status: 'capturing' }), false);
+  assert.equal(canRemoveCaptureFrame(null), false);
+
+  assert.equal(nextPhotoIndexAfterRemove(2, 11), 2);
+  assert.equal(nextPhotoIndexAfterRemove(11, 11), 10);
+  assert.equal(nextPhotoIndexAfterRemove(0, 1), 0);
+  assert.equal(nextPhotoIndexAfterRemove(0, 0), null);
+});

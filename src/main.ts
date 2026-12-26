@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, canRemoveCaptureFrame, nextPhotoIndexAfterRemove, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -429,16 +429,47 @@ function showQualityReport(){
     };
   }
 }
+async function removeFrame(index:number, returnTo:'gallery'|'viewer'){
+  if(!selected || busy || takingFrame || capturing) return;
+  const sid=selected.id, frames=selected.frames??[], target=frames[index];
+  if(!target || !canRemoveCaptureFrame(selected)) return;
+  busy=true;
+  const removeButton=document.querySelector<HTMLButtonElement>(returnTo==='viewer'?'#photo-remove':`[data-remove-photo="${index}"]`);
+  if(removeButton)removeButton.disabled=true;
+  render();
+  let removed=false;
+  try{
+    await api(`/sessions/${sid}/frames/${target.id}`,{method:'DELETE'});
+    await reloadSelected();
+    removed=true;
+  }catch(error){
+    toast((error as Error).message,true);
+  }finally{
+    busy=false;
+    render();
+  }
+  if(!removed)return;
+  toast(`已从本次采集移除照片 ${index+1}`);
+  if(selected?.id!==sid)return;
+  if(returnTo==='viewer'){
+    const next=nextPhotoIndexAfterRemove(index,selected.frames?.length??0);
+    if(next!==null)showPhoto(next);
+    else closeDialog();
+  }else{
+    showPhotos();
+  }
+}
 function showPhotos(){
-  if(!selected)return;const s=selected!,frames=s.frames??[];
-  const root=dialog(`采集照片 · ${frames.length} 张`,`<div class="gallery-toolbar"><span>${s.status==='ready'?'照片已冻结，可开始重建':'按拍摄顺序排列'}</span><div>${s.status==='capturing'?'<button class="button secondary" id="gallery-upload">'+icon('upload')+'添加照片</button>':''}<button class="button secondary" id="resume">${icon('rotate-ccw')}恢复上传</button></div></div><div class="photo-gallery">${frames.map((f,i)=>`<button class="gallery-photo" data-gallery-photo="${i}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}" loading="lazy"><span>${i+1}<small>${f.width} × ${f.height}</small></span></button>`).join('')||'<p class="gallery-empty">还没有照片。关闭后拍摄，或在这里导入。</p>'}</div>`,'gallery-dialog');
+  if(!selected)return;const s=selected!,frames=s.frames??[],editable=canRemoveCaptureFrame(s)&&!busy&&!capturing;
+  const root=dialog(`采集照片 · ${frames.length} 张`,`<div class="gallery-toolbar"><span>${s.status==='ready'?'照片已冻结，可开始重建':'按拍摄顺序排列'}</span><div>${s.status==='capturing'?'<button class="button secondary" id="gallery-upload">'+icon('upload')+'添加照片</button>':''}<button class="button secondary" id="resume">${icon('rotate-ccw')}恢复上传</button></div></div><div class="photo-gallery">${frames.map((f,i)=>`<div class="gallery-item"><button type="button" class="gallery-photo" data-gallery-photo="${i}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}" loading="lazy"><span>${i+1}<small>${f.width} × ${f.height}</small></span></button>${editable?`<button type="button" class="gallery-remove" data-remove-photo="${i}" title="从本次采集移除" aria-label="从本次采集移除照片 ${i+1}">${icon('x')}</button>`:''}</div>`).join('')||'<p class="gallery-empty">还没有照片。关闭后拍摄，或在这里导入。</p>'}</div>`,'gallery-dialog');
   root.querySelector('#gallery-upload')?.addEventListener('click',pickFiles);
   root.querySelector('#resume')!.addEventListener('click',()=>void action(async()=>{await flushPending(s.id);await reloadSelected();toast('待上传照片已处理');}));
   root.querySelectorAll<HTMLElement>('[data-gallery-photo]').forEach(button=>button.onclick=()=>showPhoto(Number(button.dataset.galleryPhoto)));
+  root.querySelectorAll<HTMLElement>('[data-remove-photo]').forEach(button=>button.onclick=()=>void removeFrame(Number(button.dataset.removePhoto),'gallery'));
 }
 function showPhoto(index:number,returnToReport?:()=>void){
   if(!selected)return;
-  const session=selected,frames=session.frames??[];
+  const session=selected,frames=session.frames??[],editable=canRemoveCaptureFrame(session)&&!returnToReport&&!busy&&!capturing;
   if(!frames[index])return;
   const root=dialog('照片',`<div class="photo-large" tabindex="0" aria-label="照片查看区域"><img draggable="false" alt=""></div>
     <div class="photo-navigation">
@@ -446,6 +477,7 @@ function showPhoto(index:number,returnToReport?:()=>void){
       <button class="text-button" id="photo-size" aria-pressed="false">实际大小</button>
       <button class="text-button" id="photo-grid">${returnToReport?'返回质量报告':'全部照片'}</button>
       ${typeof comparison==='function'?`<button class="button secondary" id="photo-compare">分屏对比</button>`:''}
+      ${editable?`<button type="button" class="button secondary photo-remove" id="photo-remove">${icon('trash-2')}从本次采集移除</button>`:''}
       <button class="button secondary" id="photo-next">下一张${icon('chevron-right')}</button>
     </div>`,'photo-dialog',returnToReport);
   const pane=root.querySelector<HTMLElement>('.photo-large')!;
@@ -503,6 +535,7 @@ function showPhoto(index:number,returnToReport?:()=>void){
     (next.disabled?previous:next).focus();
   };
   root.querySelector('#photo-grid')!.addEventListener('click',returnToReport??showPhotos);
+  root.querySelector('#photo-remove')?.addEventListener('click',()=>void removeFrame(index,'viewer'));
   displayPhoto();
 }
 function showAdvanced(){
