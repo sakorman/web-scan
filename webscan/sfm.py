@@ -21,13 +21,20 @@ def main():
     def progress(stage, fraction, message):
         store.update(args.job, stage=stage, progress=fraction, message=message)
 
-    scene = estimate_scene(
-        args.images,
-        args.work,
-        progress,
-        store.job(args.job)["config"].get("camera_mode", "auto"),
-        auto_single_camera_reason=args.single_camera_reason,
-    )
+    error_path = args.work / "error.txt"
+    error_path.unlink(missing_ok=True)
+    try:
+        scene = estimate_scene(
+            args.images,
+            args.work,
+            progress,
+            store.job(args.job)["config"].get("camera_mode", "auto"),
+            auto_single_camera_reason=args.single_camera_reason,
+        )
+    except (RuntimeError, ValueError) as exc:
+        args.work.mkdir(parents=True, exist_ok=True)
+        error_path.write_text(str(exc), encoding="utf-8")
+        raise
     result = {
         **scene,
         "points": scene["points"].tolist(),

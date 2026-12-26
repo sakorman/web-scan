@@ -107,8 +107,15 @@ def run(root: Path, jid: str):
                     sfm_cmd.extend(["--single-camera-reason", camera_mode_reason])
                 result = subprocess.run(sfm_cmd, timeout=1800)
                 if result.returncode:
+                    error_file = work / "sfm" / "error.txt"
+                    detail = (
+                        error_file.read_text(errors="replace").strip()
+                        if error_file.is_file()
+                        else ""
+                    )
                     raise RuntimeError(
-                        "COLMAP 未能恢复场景。请查看任务日志，检查照片重叠、纹理与清晰度。"
+                        detail
+                        or "COLMAP 未能恢复场景。请查看任务日志，检查照片重叠、纹理与清晰度。"
                     )
             timings["sfm_seconds"] = time.monotonic() - phase
             if not sfm_reused:
