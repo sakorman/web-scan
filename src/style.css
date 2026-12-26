@@ -119,7 +119,7 @@ h1, h2, h3, p { margin: 0; }
 .model-stage #viewer { width: 100%; height: 100%; position: relative; background: #0d1522; }
 #viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; outline-offset: -3px; }
 .viewer-loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: #8099bd; pointer-events: none; z-index: 2; }
-.viewer-controls { position: absolute; bottom: 15px; left: 15px; display: flex; gap: 3px; padding: 3px; border: 1px solid #3d5273; border-radius: 6px; background: #101b2de8; z-index: 3; }
+.viewer-controls { position: absolute; bottom: 15px; left: 15px; display: flex; gap: 3px; padding: 3px; border: 1px solid #3d5273; border-radius: 6px; background: #101b2de8; z-index: 10; max-width: calc(100% - 30px); flex-wrap: wrap; }
 .viewer-controls button { border: 0; background: transparent; color: #aabdd9; border-radius: 3px; padding: 8px 10px; font-size: 10px; }
 .viewer-controls button.active { background: #326ac5; color: #f1f6ff; }
 .viewer-controls button:hover { background: #254571; }
@@ -371,7 +371,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
   .download-option { padding: 12px 9px; gap: 7px; }
   .download-option strong { font-size: 11px; }
 }
-@media(max-height:700px) and (min-width:761px) {
+@media(max-height:760px) and (min-width:761px) {
   .workbench { grid-template-rows: 50px minmax(0,1fr) 23px; }
   .inspector-heading { height: 39px; }
   .project-metrics { padding-top: 9px; padding-bottom: 12px; }
@@ -382,6 +382,9 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
   .engine-note { margin-top: 7px; }
   .viewport-area { grid-template-rows: 39px minmax(0,1fr) 78px; }
   .photo-dock { padding-top: 9px; padding-bottom: 9px; }
+  .viewer-controls { bottom: 10px; left: 10px; }
+  .viewer-controls button { padding: 6px 8px; }
+  .viewer-camera-bar { top: 8px; left: 8px; padding: 4px 6px; }
 }
 @media(prefers-reduced-motion:reduce) { *, *::before, *::after { transition: none!important; animation: none!important; } }
 
@@ -470,9 +473,9 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .viewer-surface { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); }
 .viewer-surface canvas { display:block; width:100%; height:100%; }
 .viewer-reference { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1; }
-.viewer-camera-bar { position:absolute; top:12px; left:12px; display:flex; align-items:center; gap:8px; z-index:3; padding:6px 8px; border:1px solid #3d5273; border-radius:5px; background:#101b2de8; }
+.viewer-camera-bar { position:absolute; top:12px; left:12px; display:flex; align-items:center; gap:8px; z-index:11; padding:6px 8px; border:1px solid #3d5273; border-radius:5px; background:#101b2de8; max-width:calc(100% - 24px); flex-wrap:wrap; }
 .viewer-camera-bar label { display:flex; align-items:center; gap:7px; font-size:10px; color:#c3d3ec; }
-.viewer-camera-bar select { padding:5px; background:#19253a; color:#e9eff9; border:1px solid #3d5273; border-radius:4px; font-size:10px; width:85px; }
+.viewer-camera-bar select { padding:5px; background:#19253a; color:#e9eff9; border:1px solid #3d5273; border-radius:4px; font-size:10px; width:85px; max-height:240px; }
 .viewer-camera-bar .button { min-height:28px; padding:5px 8px; font-size:10px; }
 .quality-report-link { margin:0 18px; text-align:left; justify-content:flex-start; line-height:1.6; }
 .quality-presets { display:flex; gap:8px; margin-bottom:15px; }
