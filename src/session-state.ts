@@ -197,3 +197,94 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+export type JobLogResponse = {
+  text?: string;
+  has_log?: boolean;
+  status?: string;
+  stage?: string;
+  message?: string;
+  updated?: number;
+};
+
+export type JobLogDescriptor = {
+  meta: string;
+  body: string;
+  hasLog: boolean;
+};
+
+const JOB_STATUS_LABELS: Record<string, string> = {
+  queued: '排队中',
+  running: '重建中',
+  succeeded: '已完成',
+  failed: '需处理',
+  cancelled: '已取消',
+};
+
+function formatJobTimestamp(seconds?: number): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '';
+  return new Date(seconds * 1000).toLocaleString('zh-CN', { hour12: false });
+}
+
+/** Format job log metadata and terminal fallback text for active or historical jobs. */
+export function describeJobLog(
+  job: {
+    id: string;
+    status: string;
+    message?: string;
+    updated?: number;
+    config?: Record<string, any>;
+    report?: Record<string, any> | null;
+  },
+  response: JobLogResponse,
+): JobLogDescriptor {
+  const status = response.status ?? job.status;
+  const statusLabel = JOB_STATUS_LABELS[status] ?? status;
+  const updatedText = formatJobTimestamp(response.updated ?? job.updated);
+  const parts = [`状态：${statusLabel}`];
+  if (updatedText) {
+    parts.push(`${status === 'succeeded' ? '完成时间' : '更新时间'}：${updatedText}`);
+  }
+  const steps = job.config?.steps;
+  const resolution = job.config?.resolution;
+  if (typeof steps === 'number' && typeof resolution === 'number') {
+    parts.push(`${steps.toLocaleString('zh-CN')} 步 · ${resolution} 像素`);
+  }
+  const gaussians = job.report?.gaussians;
+  if (status === 'succeeded' && typeof gaussians === 'number') {
+    parts.push(`${gaussians.toLocaleString('zh-CN')} 个高斯`);
+  }
+  const meta = parts.join(' · ');
+
+  const rawText = typeof response.text === 'string' ? response.text.trim() : '';
+  if (rawText) {
+    return { meta, body: rawText, hasLog: true };
+  }
+
+  const detail = (response.message ?? job.message ?? '').trim();
+  if (status === 'succeeded') {
+    return {
+      meta,
+      hasLog: false,
+      body: `最终状态：已完成${updatedText ? `（完成时间：${updatedText}）` : ''}。\n该历史版本未保留详细过程日志；模型产物与训练报告可正常查看和下载。`,
+    };
+  }
+  if (status === 'failed') {
+    return {
+      meta,
+      hasLog: false,
+      body: `最终状态：重建失败${updatedText ? `（时间：${updatedText}）` : ''}。\n该版本未保留详细过程日志。${detail ? `\n失败说明：${detail}` : ''}`,
+    };
+  }
+  if (status === 'cancelled') {
+    return {
+      meta,
+      hasLog: false,
+      body: `最终状态：已取消${updatedText ? `（时间：${updatedText}）` : ''}。\n该版本未保留详细过程日志。`,
+    };
+  }
+  if (status === 'queued') {
+    return { meta, hasLog: false, body: '任务正在排队中，尚未开始输出日志。' };
+  }
+  return { meta, hasLog: false, body: '任务正在运行，暂时还没有日志输出。' };
+}

@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, describeJobLog, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type JobLogResponse, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -547,9 +547,26 @@ async function showDownloads(){
   }catch(error){if(pane.isConnected)pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">无法读取下载文件：${esc((error as Error).message)}</p>`;}
 }
 async function showLog(){
-  if(!job)return;const jid=job.id;
-  try{const data=await api(`/jobs/${jid}/log`);if(job?.id!==jid)return;dialog('任务日志',`<pre class="log-text">${esc(data.text||"暂时还没有日志输出。")}</pre>`,'log-dialog');}
-  catch(error){toast((error as Error).message,true);}
+  if(!job)return;
+  const current=job;
+  const jid=current.id;
+  const pane=dialog('任务日志','<p class="dialog-intro" role="status">正在读取任务日志…</p>','log-dialog');
+  const load=async()=>{
+    const body=pane.querySelector('.dialog-body');
+    if(!body||!pane.isConnected)return;
+    body.innerHTML='<p class="dialog-intro" role="status">正在读取任务日志…</p>';
+    try{
+      const data=await api<JobLogResponse>(`/jobs/${jid}/log`);
+      if(job?.id!==jid||!pane.isConnected)return;
+      const view=describeJobLog(current,data);
+      body.innerHTML=`<p class="log-meta">${esc(view.meta)}</p>${view.hasLog?`<pre class="log-text">${esc(view.body)}</pre>`:`<p class="log-fallback">${esc(view.body)}</p>`}`;
+    }catch(error){
+      if(job?.id!==jid||!pane.isConnected)return;
+      body.innerHTML=`<div class="log-error" role="alert"><p>读取任务日志失败：${esc((error as Error).message)}</p><button class="button secondary" id="retry-log">重试</button></div>`;
+      body.querySelector('#retry-log')?.addEventListener('click',()=>void load());
+    }
+  };
+  await load();
 }
 function showGuide(){
   dialog('拍摄与操作',`<div class="guide-content"><section><h3>围绕目标移动</h3><p>相邻照片保留 60–80% 的共同内容，缓慢平移。只站在原地转手机，通常得不到足够的视差。</p></section><section><h3>保持场景稳定</h3><p>优先选择有纹理的静态场景，避开强反光、透明物体和移动人物。高处、低处也补拍几张。</p></section><section><h3>在模型里查看</h3><p>环绕模式：拖动旋转，滚轮或双指缩放。漫游模式：拖动看向，WASD 或方向键移动，Q / E 升降。目前没有碰撞检测。</p></section><section><h3>手机连接</h3><p>手机与电脑需连接到同一局域网；由于移动端安全限制，调用手机摄像头必须使用受信任的 HTTPS 地址（普通 <code>http://电脑IP:8787</code> 无法调用相机）。电脑端 <code>localhost</code> 可直接调用相机。</p>${mobileGuideMarkup()}</section></div>`,'help-dialog');
