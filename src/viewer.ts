@@ -5,15 +5,75 @@ import { RenderScheduler } from './render-scheduler';
 import { applyPhotoPose, applyPhotoProjection, fitPhoto, type PhotoView } from './camera';
 
 export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:((photoIndex?:number)=>void)|null)=>void,evaluationImages?:any[]):Promise<()=>void>{
-  const renderer=new THREE.WebGLRenderer({antialias:false});
+  const renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.setClearColor(0x0b111c,1);
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.domElement.setAttribute('aria-label','可交互的三维高斯模型，拖动旋转，滚轮缩放');
   const surface=document.createElement('div');surface.className='viewer-surface';surface.append(renderer.domElement);container.append(surface);
+  surface.tabIndex=0;
   const photo=document.createElement('img');photo.className='viewer-reference';photo.alt='当前拍摄视角的去畸变原照片';photo.hidden=true;surface.append(photo);
+  const divider=document.createElement('div');
+  divider.className='viewer-split-divider';
+  divider.setAttribute('role','slider');
+  divider.tabIndex=0;
+  divider.setAttribute('aria-label','拖动对比原照片与模型');
+  divider.setAttribute('aria-valuemin','0');
+  divider.setAttribute('aria-valuemax','100');
+  divider.setAttribute('aria-valuenow','50');
+  divider.setAttribute('aria-valuetext','原片占比 50%');
+  divider.hidden=true;
+  surface.append(divider);
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,1,.01,1000);
-  let ready=false,controlsMoving=false;
+  let ready=false,controlsMoving=false,splitMode=false,splitRatio=50;
+  const applySplit=(pct:number)=>{
+    splitRatio=Math.max(0,Math.min(100,Math.round(pct)));
+    if(splitMode){
+      photo.hidden=false;
+      photo.style.clipPath=`inset(0 calc(100% - ${splitRatio}%) 0 0)`;
+      divider.hidden=false;
+      divider.style.left=`${splitRatio}%`;
+      divider.setAttribute('aria-valuenow',String(splitRatio));
+      divider.setAttribute('aria-valuetext',`原片占比 ${splitRatio}%`);
+    }else{
+      divider.hidden=true;
+      photo.style.clipPath='';
+    }
+  };
+  let draggingDivider=false;
+  const onDividerPointerDown=(e:PointerEvent)=>{
+    e.preventDefault();e.stopPropagation();
+    draggingDivider=true;
+    divider.setPointerCapture(e.pointerId);
+    divider.focus({preventScroll:true});
+  };
+  const onDividerPointerMove=(e:PointerEvent)=>{
+    if(!draggingDivider)return;
+    e.preventDefault();e.stopPropagation();
+    const rect=surface.getBoundingClientRect();
+    if(rect.width>0){
+      applySplit(((e.clientX-rect.left)/rect.width)*100);
+    }
+  };
+  const onDividerPointerUp=(e:PointerEvent)=>{
+    if(draggingDivider){
+      draggingDivider=false;
+      try{divider.releasePointerCapture(e.pointerId);}catch{}
+    }
+  };
+  const onDividerKeyDown=(e:KeyboardEvent)=>{
+    if(e.key==='ArrowLeft'||e.code==='ArrowLeft'||e.key==='ArrowRight'||e.code==='ArrowRight'){
+      e.preventDefault();
+      e.stopPropagation();
+      const delta=(e.key==='ArrowRight'||e.code==='ArrowRight')?5:-5;
+      applySplit(splitRatio+delta);
+    }
+  };
+  divider.addEventListener('pointerdown',onDividerPointerDown);
+  divider.addEventListener('pointermove',onDividerPointerMove);
+  divider.addEventListener('pointerup',onDividerPointerUp);
+  divider.addEventListener('pointercancel',onDividerPointerUp);
+  divider.addEventListener('keydown',onDividerKeyDown);
   const frames=new RenderScheduler(()=>{
     if(!ready||!container.isConnected)return;
     if(controlsMoving)controlsMoving=controls?.update()===true;
@@ -24,19 +84,111 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   // Keep extended precision through the intermediate splat accumulator as well.
   const spark=new SparkRenderer({renderer,enableLod:false,sortRadial:false,accumExtSplats:true,onDirty:frames.invalidate});scene.add(spark);
   const toolbar=document.createElement('div');toolbar.className='viewer-controls';
-  toolbar.innerHTML='<button data-mode="orbit">环绕查看</button><button data-mode="walk">室内漫游</button><button data-mode="photo" disabled>拍摄视角</button><button data-mode="reset">重置视角</button>';
+  toolbar.innerHTML='<button data-mode="orbit">环绕查看</button><button data-mode="walk">室内漫游</button><button data-mode="photo" disabled>拍摄视角</button><button data-mode="screenshot" id="viewer-screenshot-toolbar">保存截图</button><button data-mode="reset">重置视角</button>';
   const cameraBar=document.createElement('div');cameraBar.className='viewer-camera-bar';cameraBar.hidden=true;
-  cameraBar.innerHTML='<label>拍摄视角 <select aria-label="选择拍摄视角"></select></label><button class="button secondary" aria-pressed="false">对照原照片</button>';
-  const select=cameraBar.querySelector('select')!,compare=cameraBar.querySelector('button')!;
+  cameraBar.innerHTML='<label>拍摄视角 <select aria-label="选择拍摄视角"></select></label><button class="button secondary" id="viewer-split" aria-pressed="false">分屏对比</button><button class="button secondary" id="viewer-compare" aria-pressed="false">对照原照片</button><button class="button secondary" id="viewer-screenshot">保存截图</button>';
+  const select=cameraBar.querySelector('select')!,splitBtn=cameraBar.querySelector<HTMLButtonElement>('#viewer-split')!,compare=cameraBar.querySelector<HTMLButtonElement>('#viewer-compare')!,screenshotBtn=cameraBar.querySelector<HTMLButtonElement>('#viewer-screenshot')!;
   const status=document.createElement('div');status.className='viewer-loading';status.textContent='加载完整高斯模型…';status.setAttribute('role','status');
   container.append(toolbar,cameraBar,status);
   let views:PhotoView[]=[],index=0,mode='orbit',disposed=false,mesh:SplatMesh|undefined;
   let controls:{update:()=>boolean|void;dispose:()=>void}|undefined;
   const selected=()=>views[index];
-  const syncVisibility=()=>frames.setPaused(document.hidden||!photo.hidden);
+  const syncVisibility=()=>frames.setPaused(document.hidden||(!splitMode&&!photo.hidden));
   document.addEventListener('visibilitychange',syncVisibility);
   renderer.domElement.addEventListener('webglcontextrestored',frames.invalidate);
   syncVisibility();
+  const showToast=(message:string,isError=false,downloadUrl?:string,filename?:string)=>{
+    container.querySelector('.viewer-toast')?.remove();
+    const toast=document.createElement('div');
+    toast.className='viewer-toast'+(isError?' error':'');
+    toast.setAttribute('role',isError?'alert':'status');
+    toast.setAttribute('aria-live','polite');
+    const text=document.createElement('span');
+    text.textContent=message;
+    toast.append(text);
+    if(downloadUrl&&filename){
+      const link=document.createElement('a');
+      link.href=downloadUrl;
+      link.download=filename;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      link.textContent='点此在新窗口查看并另存';
+      link.className='viewer-toast-link';
+      toast.append(link);
+    }
+    container.append(toast);
+    if(window.parent&&window.parent!==window){
+      try{
+        window.parent.postMessage({
+          type:'webscan-screenshot',
+          status:isError?'error':'success',
+          filename,
+          message,
+          url:downloadUrl
+        },'*');
+      }catch{}
+    }
+    setTimeout(()=>{if(toast.isConnected)toast.remove();},6000);
+  };
+  const captureScreenshot=()=>{
+    try{
+      renderer.render(scene,camera);
+      const canvas=document.createElement('canvas');
+      canvas.width=renderer.domElement.width;
+      canvas.height=renderer.domElement.height;
+      const ctx=canvas.getContext('2d');
+      if(!ctx){showToast('截图初始化失败，请重试',true);return;}
+      if(!photo.hidden&&!splitMode&&photo.complete&&photo.naturalWidth){
+        ctx.drawImage(photo,0,0,canvas.width,canvas.height);
+      }else if(splitMode&&photo.complete&&photo.naturalWidth){
+        ctx.drawImage(renderer.domElement,0,0,canvas.width,canvas.height);
+        const splitX=Math.round(canvas.width*(splitRatio/100));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0,0,splitX,canvas.height);
+        ctx.clip();
+        ctx.drawImage(photo,0,0,canvas.width,canvas.height);
+        ctx.restore();
+        ctx.strokeStyle='#ffffff';
+        ctx.lineWidth=Math.max(2,Math.round(2*(renderer.getPixelRatio()||1)));
+        ctx.beginPath();
+        ctx.moveTo(splitX,0);
+        ctx.lineTo(splitX,canvas.height);
+        ctx.stroke();
+      }else{
+        ctx.drawImage(renderer.domElement,0,0,canvas.width,canvas.height);
+      }
+      const filename=`webscan-${mode==='photo'&&selected()?`photo-${index+1}`:'model'}-${Date.now()}.png`;
+      canvas.toBlob(blob=>{
+        if(!blob){showToast('截图生成失败，请重试',true);return;}
+        const blobUrl=URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=blobUrl;
+        a.download=filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        showToast(`已请求下载：${filename}，可在浏览器下载记录中查看`,false,blobUrl,filename);
+      },'image/png');
+    }catch(err){
+      showToast('截图生成失败：'+(err instanceof Error?err.message:'未知错误')+'，请重试',true);
+    }
+  };
+  screenshotBtn.onclick=captureScreenshot;
+  const toolbarScreenshot=toolbar.querySelector<HTMLButtonElement>('#viewer-screenshot-toolbar');
+  if(toolbarScreenshot)toolbarScreenshot.onclick=captureScreenshot;
+  const onSurfaceKeyDown=(e:KeyboardEvent)=>{
+    if(mode!=='photo')return;
+    if(document.activeElement!==surface&&document.activeElement!==renderer.domElement)return;
+    if(e.key==='ArrowLeft'||e.code==='ArrowLeft'){
+      e.preventDefault();
+      if(index>0){index--;select.value=String(index);change('photo');}
+    }else if(e.key==='ArrowRight'||e.code==='ArrowRight'){
+      e.preventDefault();
+      if(index<views.length-1){index++;select.value=String(index);change('photo');}
+    }
+  };
+  window.addEventListener('keydown',onSurfaceKeyDown);
   const resize=()=>{
     if(disposed)return;
     let width=Math.max(1,container.clientWidth),height=Math.max(1,container.clientHeight);
@@ -50,11 +202,21 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
     if(!selected())return;
     applyPhotoPose(camera,selected());
     photo.src=url.replace('/artifacts/gaussians.ply',`/views/${index}`);
-    photo.hidden=true;compare.textContent='对照原照片';compare.setAttribute('aria-pressed','false');
+    if(splitMode){
+      applySplit(splitRatio);
+    }else{
+      photo.hidden=true;photo.style.clipPath='';divider.hidden=true;
+      compare.textContent='对照原照片';compare.setAttribute('aria-pressed','false');
+    }
   };
   const change=(requested:string)=>{
+    if(requested==='screenshot')return;
     mode=requested==='reset'?mode:requested;controls?.dispose();controls=undefined;controlsMoving=false;
-    cameraBar.hidden=mode!=='photo';photo.hidden=true;
+    cameraBar.hidden=mode!=='photo';
+    if(mode!=='photo'){
+      photo.hidden=true;photo.style.clipPath='';divider.hidden=true;splitMode=false;
+      splitBtn.setAttribute('aria-pressed','false');splitBtn.classList.remove('active');
+    }
     if((mode==='photo'||mode==='walk')&&selected()){
       showPhoto();
       if(mode==='walk')controls=walkControls(camera,renderer.domElement,requestControlsFrame);
@@ -63,15 +225,63 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
       const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.minDistance=.03;orbit.maxDistance=30;orbit.addEventListener('change',requestControlsFrame);controls={update:()=>orbit.update(),dispose:()=>{orbit.removeEventListener('change',requestControlsFrame);orbit.dispose();}};
     }
     toolbar.querySelectorAll<HTMLButtonElement>('button').forEach(button=>{
-      if(button.dataset.mode!=='reset'){button.classList.toggle('active',button.dataset.mode===mode);button.setAttribute('aria-pressed',String(button.dataset.mode===mode));}
+      if(button.dataset.mode!=='reset'&&button.dataset.mode!=='screenshot'){button.classList.toggle('active',button.dataset.mode===mode);button.setAttribute('aria-pressed',String(button.dataset.mode===mode));}
     });
     syncVisibility();resize();
   };
-  toolbar.querySelectorAll<HTMLButtonElement>('button').forEach(button=>button.onclick=()=>change(button.dataset.mode!));
+  toolbar.querySelectorAll<HTMLButtonElement>('button').forEach(button=>{
+    if(button.dataset.mode!=='screenshot')button.onclick=()=>change(button.dataset.mode!);
+  });
   select.onchange=()=>{index=Number(select.value);change('photo');};
-  compare.onclick=()=>{photo.hidden=!photo.hidden;compare.textContent=photo.hidden?'对照原照片':'返回模型';compare.setAttribute('aria-pressed',String(!photo.hidden));syncVisibility();};
+  splitBtn.onclick=()=>{
+    splitMode=!splitMode;
+    splitBtn.setAttribute('aria-pressed',String(splitMode));
+    splitBtn.classList.toggle('active',splitMode);
+    if(splitMode){
+      applySplit(splitRatio);
+      compare.textContent='返回模型';
+      compare.setAttribute('aria-pressed','true');
+      divider.focus({preventScroll:true});
+    }else{
+      photo.hidden=true;
+      photo.style.clipPath='';
+      divider.hidden=true;
+      compare.textContent='对照原照片';
+      compare.setAttribute('aria-pressed','false');
+    }
+    syncVisibility();
+  };
+  compare.onclick=()=>{
+    if(splitMode){
+      splitMode=false;
+      splitBtn.setAttribute('aria-pressed','false');
+      splitBtn.classList.remove('active');
+      photo.style.clipPath='';
+      photo.hidden=true;
+      divider.hidden=true;
+      compare.textContent='对照原照片';
+      compare.setAttribute('aria-pressed','false');
+    }else{
+      photo.hidden=!photo.hidden;
+      compare.textContent=photo.hidden?'对照原照片':'返回模型';
+      compare.setAttribute('aria-pressed',String(!photo.hidden));
+    }
+    syncVisibility();
+  };
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
-  const cleanup=()=>{if(disposed)return;disposed=true;frames.dispose();document.removeEventListener('visibilitychange',syncVisibility);renderer.domElement.removeEventListener('webglcontextrestored',frames.invalidate);observer.disconnect();controls?.dispose();mesh?.dispose();spark.dispose();renderer.dispose();surface.remove();toolbar.remove();cameraBar.remove();status.remove();};
+  const cleanup=()=>{
+    if(disposed)return;disposed=true;frames.dispose();
+    document.removeEventListener('visibilitychange',syncVisibility);
+    renderer.domElement.removeEventListener('webglcontextrestored',frames.invalidate);
+    window.removeEventListener('keydown',onSurfaceKeyDown);
+    divider.removeEventListener('pointerdown',onDividerPointerDown);
+    divider.removeEventListener('pointermove',onDividerPointerMove);
+    divider.removeEventListener('pointerup',onDividerPointerUp);
+    divider.removeEventListener('pointercancel',onDividerPointerUp);
+    divider.removeEventListener('keydown',onDividerKeyDown);
+    observer.disconnect();controls?.dispose();mesh?.dispose();spark.dispose();renderer.dispose();
+    divider.remove();surface.remove();toolbar.remove();cameraBar.remove();status.remove();
+  };
   try{
     mesh=new SplatMesh({url,enableLod:false,lod:false,extSplats:true});scene.add(mesh);
     const response=await fetch(url.replace('gaussians.ply','cameras.json'));
@@ -108,8 +318,8 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
         }
       }
       change('photo');
-      if (photo.hidden) compare.click();
-      compare.focus();
+      if (!splitMode) splitBtn.click();
+      divider.focus();
     } : null);
     status.remove();
     frames.invalidate();
