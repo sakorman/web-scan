@@ -197,3 +197,30 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+export function latestSucceededJob<T extends { id: string; status: string }>(jobs: readonly T[]): T | null {
+  return jobs.find((item) => item.status === 'succeeded') ?? null;
+}
+
+export function isHistoricalJob<T extends { id: string; status: string }>(
+  jobs: readonly T[],
+  current: T | null | undefined,
+): boolean {
+  if (!current || current.status !== 'succeeded') return false;
+  const latest = latestSucceededJob(jobs);
+  return !!latest && latest.id !== current.id;
+}
+
+export function formatHistoricalJobTag(job: { id: string; updated?: number }): string {
+  if (typeof job.updated === 'number' && Number.isFinite(job.updated)) {
+    const formatted = new Intl.DateTimeFormat('zh-CN', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(job.updated * 1000);
+    return `历史版本 · ${formatted}`;
+  }
+  return `历史版本 · ${job.id.slice(0, 6)}`;
+}

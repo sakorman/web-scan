@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, latestSucceededJob, isHistoricalJob, formatHistoricalJobTag, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -155,11 +155,13 @@ function projectView(){
   }
   if(isCaptureDetail())return captureDetail();
   const s=selected!,frames=s.frames??[],running=active(job),report=job?.report;
-  return `<main class="project-view"><div class="viewport-area"><div class="viewport-heading"><div>${icon(job?.status==='succeeded'?'box':cameraStream?'camera':'scan')}<span>${job?.status==='succeeded'?'模型预览':cameraStream?'拍摄预览':'采集工作区'}</span></div><div><button class="tool-button" id="photos">${icon('images')}<span>照片</span><b>${frames.length}</b></button>${job?.status==='succeeded'?`<button class="tool-button" id="history">历史结果</button><button class="tool-button download-trigger" id="viewport-downloads">${icon('download')}<span>下载模型</span></button>`:''}<button class="icon-button" id="view-help" aria-label="查看操作说明">${icon('circle-help')}</button></div></div>
+  const historical=isHistoricalJob(s.jobs??[],job),historicalTag=historical&&job?formatHistoricalJobTag(job):'';
+  return `<main class="project-view"><div class="viewport-area"><div class="viewport-heading"><div>${icon(job?.status==='succeeded'?'box':cameraStream?'camera':'scan')}<span>${job?.status==='succeeded'?'模型预览':cameraStream?'拍摄预览':'采集工作区'}</span>${historical?`<span class="badge historical" id="historical-version-badge">${esc(historicalTag)}</span>`:''}</div><div><button class="tool-button" id="photos">${icon('images')}<span>照片</span><b>${frames.length}</b></button>${job?.status==='succeeded'?`${historical?'<button class="tool-button history-return-button" id="return-latest-version">返回最新版本</button>':''}<button class="tool-button" id="history">历史结果</button><button class="tool-button download-trigger" id="viewport-downloads">${icon('download')}<span>下载模型</span></button>`:''}<button class="icon-button" id="view-help" aria-label="查看操作说明">${icon('circle-help')}</button></div></div>
       ${stageView()}
       <div class="photo-dock"><button class="dock-heading" id="all-photos">${icon('images')}<span>采集照片<strong>${frames.length} 张</strong></span></button><div class="photo-strip">${frames.slice(0,8).map((f,i)=>`<button class="strip-photo" data-photo="${i}" aria-label="查看照片 ${i+1}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}"><small>${i+1}</small></button>`).join('')||'<span class="dock-empty">照片上传后会显示在这里</span>'}</div><button class="dock-more" id="photo-more">${frames.length>8?`+${frames.length-8}`:icon('maximize-2')}<small>全部照片</small></button></div>
     </div>
     <aside class="inspector" aria-label="重建设置"><div class="inspector-heading"><h2>项目概览</h2><button class="icon-button inspector-close" id="inspector-close" aria-label="关闭重建设置">${icon('x')}</button>${badge(job)}</div>
+      ${historical?`<div class="historical-banner" id="historical-banner" role="status"><span>${esc(historicalTag)}</span><button type="button" class="text-button" id="inspector-return-latest">返回最新版本</button></div>`:''}
       <div class="project-metrics"><div><strong>${frames.length}</strong><span>照片</span></div><div><strong>${number(report?.gaussians)}</strong><span>高斯</span></div><div><strong>${report?.seconds?`${Math.round(report.seconds)}s`:'—'}</strong><span>重建耗时</span></div></div>
       <section class="reconstruction-settings"><div class="section-label"><h3>下次重建</h3><button class="icon-button" id="advanced" aria-label="更多设置">${icon('more-horizontal')}</button></div><label>计算模式<select id="backend" ${busy||running||capturing?'disabled':''}><option value="brush" ${!health?.brush_available||s.kind==='fixture'?'disabled':''}>本地 GPU · 室内质量</option><option value="reference">本地 CPU · 调试</option><option value="cuda" ${!health?.cuda_backend_installed?'disabled':''}>CUDA · gsplat</option></select></label><div class="setting-row"><label>训练步数<select id="steps" ${busy||running||capturing?'disabled':''}></select></label><label>训练分辨率<select id="resolution" ${busy||running||capturing?'disabled':''}></select></label></div><p class="engine-note" id="engine-note"></p></section>
       ${progressView()}${job?.status==='succeeded'?`<button class="text-button quality-report-link" id="quality-report">照片定位 ${number(report?.registered_images)} / ${number(report?.input_images)} · 查看质量报告</button>`:''}
@@ -244,6 +246,7 @@ function bind(){
   on('inspector-toggle',()=>isCaptureDetail()?showCaptureSettings():toggleInspector(true));for(const id of ['inspector-close','inspector-scrim'])on(id,()=>toggleInspector(false));
   for(const id of ['help','view-help','capture-guide'])on(id,showGuide);
   on('quality-report',showQualityReport);on('history',()=>void showHistory());
+  for(const id of ['return-latest-version','inspector-return-latest'])on(id,returnToLatestVersion);
   for(const id of ['samples','sample-entry','empty-sample'])on(id,showSamples);
   document.querySelectorAll<HTMLElement>('[data-session]').forEach(el=>el.onclick=()=>void openSession(el.dataset.session!));
   document.querySelectorAll<HTMLElement>('[data-photo]').forEach(el=>el.onclick=()=>showPhoto(Number(el.dataset.photo)));
@@ -363,6 +366,14 @@ async function showSamples(){
   }catch(error){
     if(el.isConnected&&el.open)el.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro" role="alert">${esc((error as Error).message)}</p>`;
   }
+}
+function returnToLatestVersion(){
+  if(!selected)return;
+  const latest=latestSucceededJob(selected.jobs??[]);
+  if(!latest||latest.id===job?.id)return;
+  job=latest;
+  setProjectUrl(selected.id,selected.jobs?.[0]?.id===latest.id?undefined:latest.id);
+  render();
 }
 async function showHistory(){
   if(!selected)return;const sid=selected.id;
