@@ -197,3 +197,20 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+/** Choose a non-disabled focus target in the library view after pagination re-renders. */
+export function paginationFocusTarget(
+  buttonId: string,
+  page: number,
+  totalPages: number,
+): string | null {
+  if (buttonId === 'previous-page') {
+    if (page > 0) return 'previous-page';
+    return totalPages > 1 ? 'next-page' : null;
+  }
+  if (buttonId === 'next-page') {
+    if (page < totalPages - 1) return 'next-page';
+    return totalPages > 1 ? 'previous-page' : null;
+  }
+  return buttonId || null;
+}

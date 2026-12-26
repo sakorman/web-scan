@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, paginationFocusTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,20 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('paginationFocusTarget transfers keyboard focus to the remaining active pagination button at boundaries', () => {
+  // Two pages: moving to last page disables next-page, so focus moves to previous-page;
+  // moving back to page 0 disables previous-page, so focus moves to next-page.
+  assert.equal(paginationFocusTarget('next-page', 1, 2), 'previous-page');
+  assert.equal(paginationFocusTarget('previous-page', 0, 2), 'next-page');
+
+  // Three pages: middle page retains focus on the pressed button.
+  assert.equal(paginationFocusTarget('next-page', 1, 3), 'next-page');
+  assert.equal(paginationFocusTarget('previous-page', 1, 3), 'previous-page');
+
+  // Single page: neither pagination button is enabled.
+  assert.equal(paginationFocusTarget('next-page', 0, 1), null);
+  assert.equal(paginationFocusTarget('previous-page', 0, 1), null);
+
+  // Non-pagination library buttons keep their own focus target.
+  assert.equal(paginationFocusTarget('sample-entry', 0, 2), 'sample-entry');
+});
