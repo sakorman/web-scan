@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, countReadySessions, defaultDraft, formatDownloadColorNote, formatDownloadIntro, formatImportSummary, hasSucceededModel, jobForLink, latestSucceededJob, matchesJobTarget, mobileGuideMarkup, plyColorDescription, reportPhotoIndex, sampleVideoTimes } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,44 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('ready session counting keeps projects with an older succeeded model after a failed retry', () => {
+  const succeededLatest = {
+    job: { id: 'j2', status: 'succeeded' },
+    succeeded_job: { id: 'j2', status: 'succeeded' },
+  };
+  const multipleSucceededPlusFailedRetry = {
+    job: { id: 'j3', status: 'failed' },
+    succeeded_job: { id: 'j2', status: 'succeeded' },
+  };
+  const neverSucceededFailed = {
+    job: { id: 'j1', status: 'failed' },
+    succeeded_job: null,
+  };
+  const draftOnly = { job: null, succeeded_job: null };
+  const fromDetailJobs = {
+    jobs: [
+      { id: 'j3', status: 'failed' },
+      { id: 'j2', status: 'succeeded' },
+      { id: 'j1', status: 'succeeded' },
+    ],
+  };
+
+  assert.equal(hasSucceededModel(succeededLatest), true);
+  assert.equal(hasSucceededModel(multipleSucceededPlusFailedRetry), true);
+  assert.equal(latestSucceededJob(multipleSucceededPlusFailedRetry)?.id, 'j2');
+  assert.equal(hasSucceededModel(neverSucceededFailed), false);
+  assert.equal(latestSucceededJob(neverSucceededFailed), null);
+  assert.equal(hasSucceededModel(draftOnly), false);
+  assert.equal(latestSucceededJob(fromDetailJobs)?.id, 'j2');
+
+  assert.equal(
+    countReadySessions([
+      succeededLatest,
+      multipleSucceededPlusFailedRetry,
+      neverSucceededFailed,
+      draftOnly,
+    ]),
+    2,
+  );
+  assert.equal(countReadySessions([fromDetailJobs]), 1);
+});

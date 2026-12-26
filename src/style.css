@@ -68,6 +68,7 @@ h1, h2, h3, p { margin: 0; }
 .project-status.succeeded { background: #719fe4; border-color: #719fe4; }
 .project-status.running, .project-status.queued { background: #d2b877; border-color: #d2b877; }
 .project-status.failed { background: #d48682; border-color: #d48682; }
+.project-status.has-model { box-shadow: 0 0 0 2px #1c2c45, 0 0 0 3px #719fe4; }
 .rail-footer { border-top: 1px solid var(--border); padding: 9px 5px 0; margin-top: 15px; }
 .rail-link { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 5px; border: 0; background: transparent; color: #a8bbd9; font-size: 11px; }
 .rail-link svg:last-child { margin-left: auto; width: 13px; }
@@ -91,7 +92,7 @@ h1, h2, h3, p { margin: 0; }
 .card-image>img { width: 100%; height: 100%; object-fit: cover; }
 .card-empty-icon { height: 100%; display: grid; place-items: center; color: #536d91; }
 .card-empty-icon svg { width: 43px; height: 43px; stroke-width: 1; }
-.card-image .badge { position: absolute; top: 12px; left: 12px; }
+.card-image .card-badges { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 .card-caption { padding: 14px 15px; flex-shrink: 0; }
 .card-caption strong { font-size: 12px; font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-caption>div { display: flex; justify-content: space-between; font-size: 10px; color: #7b91b1; margin-top: 9px; }
@@ -301,7 +302,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
   .project-grid { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(3,minmax(0,1fr)); }
   .card-caption { padding: 10px 12px; }
   .card-caption>div { margin-top: 6px; }
-  .card-image .badge { top: 8px; left: 8px; }
+  .card-image .card-badges { top: 8px; left: 8px; right: 8px; }
   .photo-dock .dock-heading { display: none; }
 }
 @media(max-width:760px) {
@@ -347,7 +348,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
   .card-caption { padding: 9px 10px; }
   .card-caption strong { font-size: 11px; }
   .card-caption>div { font-size: 8px; }
-  .card-image .badge { padding: 4px 6px; font-size: 8px; }
+  .card-image .card-badges .badge { padding: 4px 6px; font-size: 8px; }
   .pagination { font-size: 9px; height: 41px; }
   .pagination>span { max-width: 190px; }
   .viewer-controls { left: 10px; bottom: 10px; gap: 2px; }
@@ -433,6 +434,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .capture-preview-grid img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .capture-preview-grid small { position: absolute; left: 7px; bottom: 6px; background: #0b1525bd; color: #c9d8ec; padding: 2px 5px; border-radius: 3px; font-size: 9px; }
 .capture-callout > #history { margin-top: 16px; }
+.capture-failure-actions { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
 .capture-footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; flex-shrink: 0; padding-top: 3px; }
 .delete-project { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid #2e3847; border-radius: 6px; background: transparent; color: #76859c; font-size: 11px; }
 .delete-project:hover:not(:disabled) { border-color: #825059; color: #e8abb2; }
