@@ -3,8 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { RenderScheduler } from './render-scheduler';
 import { applyPhotoPose, applyPhotoProjection, fitPhoto, type PhotoView } from './camera';
+import { viewPhotoOptions, type ViewerPhotoSource } from './session-state';
 
-export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:((photoIndex?:number)=>void)|null)=>void,evaluationImages?:any[]):Promise<()=>void>{
+export async function mountViewer(container:HTMLElement,url:string,startWalk=false,onComparisonReady?:(open:((photoIndex?:number)=>void)|null)=>void,photoSource?:ViewerPhotoSource,evaluationImages?:any[]):Promise<()=>void>{
   const renderer=new THREE.WebGLRenderer({antialias:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.setClearColor(0x0b111c,1);
@@ -30,7 +31,7 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   const select=cameraBar.querySelector('select')!,compare=cameraBar.querySelector('button')!;
   const status=document.createElement('div');status.className='viewer-loading';status.textContent='加载完整高斯模型…';status.setAttribute('role','status');
   container.append(toolbar,cameraBar,status);
-  let views:PhotoView[]=[],index=0,mode='orbit',disposed=false,mesh:SplatMesh|undefined;
+  let views:PhotoView[]=[],viewOptions:Array<{index:number;photoNumber:number;label:string}>=[],index=0,mode='orbit',disposed=false,mesh:SplatMesh|undefined;
   let controls:{update:()=>boolean|void;dispose:()=>void}|undefined;
   const selected=()=>views[index];
   const syncVisibility=()=>frames.setPaused(document.hidden||!photo.hidden);
@@ -49,7 +50,9 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   const showPhoto=()=>{
     if(!selected())return;
     applyPhotoPose(camera,selected());
+    const activeOption=viewOptions.find(item=>item.index===index);
     photo.src=url.replace('/artifacts/gaussians.ply',`/views/${index}`);
+    photo.alt=`${activeOption?.label??`照片 ${index+1}`}的去畸变原照片`;
     photo.hidden=true;compare.textContent='对照原照片';compare.setAttribute('aria-pressed','false');
   };
   const change=(requested:string)=>{
@@ -84,13 +87,16 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
         return raw.replace(/\.[^.]+$/, '');
       }).filter(Boolean)
     );
-    views.forEach((v,i)=>{
-      const stem = (v.image_name ?? '').replace(/\.[^.]+$/, '');
-      const isEval = evalStems.has(stem) || evalStems.has(v.image_name ?? '');
-      const label = isEval ? `照片 ${i+1}（评估）` : `照片 ${i+1}`;
-      const option = new Option(label, String(i));
+    viewOptions=viewPhotoOptions(views,photoSource);
+    viewOptions.forEach(({index:viewIndex,label})=>{
+      const imageName = views[viewIndex]?.image_name ?? '';
+      const stem = imageName.replace(/\.[^.]+$/, '');
+      const isEval = evalStems.has(stem) || evalStems.has(imageName);
+      const option=new Option(isEval ? `${label}（评估）` : label,String(viewIndex));
       select.add(option);
     });
+    index=viewOptions[0]?.index??0;
+    select.value=String(index);
     const calibrated=!!views.length&&views.every(v=>v.width&&v.height&&v.image_name);
     toolbar.querySelector<HTMLButtonElement>('[data-mode="photo"]')!.disabled=!calibrated;
     ready=true;
