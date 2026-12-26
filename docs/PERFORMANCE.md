@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## `sfm_cache.publish_snapshot` 消除二次全量 SHA-256 重算 · 2026-12-26
+
+`webscan/sfm_cache.py` 发布 SfM 缓存时由原本逐文件哈希后再次调用 `verified_snapshot` 全量重读重算，改为在写入 `complete.json` 前通过 `_valid_snapshot_manifest()` 完成内存结构与视图路径校验，同时 `file_sha256()` 采用 `hashlib.file_digest`。5 次同条件实测单次快照发布耗时由 `0.0323 → 0.0190 s`（`office`，`16.24 MiB`）与 `0.0956 → 0.0647 s`（`tum_desk`，`21.71 MiB`）；读取缓存复用路径继续保留完整的全文件大小与 SHA-256 校验。
+
 ## 密集单相机采集（`>= 48` 帧）自动启用 `OPENCV` 内参 · 2026-12-25
 
 在 `webscan/reconstruction.py` 的 `camera_model_for_mode(camera_mode, image_count=None)` 对 `shared` 且 `>= 48` 帧的密集单相机输入采用 `OPENCV`（`< 48` 帧维持 `RADIAL`）。三对 `ABBAAB` 冷启动实测中，`TUM desk` SfM 增加 `+3.15 s`（`32.33 → 35.48 s`），被下游 `1024px` 融合 GPU 缩短 `−4.08 s`（`95.30 → 91.22 s`）抵消，端到端略快 `−0.92 s`（`127.63 → 126.71 s`）；`TUM xyz` SfM 增加 `+4.47 s`（`65.38 → 69.85 s`）、GPU 缩短 `−1.15 s`（`74.43 → 73.28 s`），端到端 `+3.32 s`。两场景分别获得 `+0.2604 dB / −25.6% RMSE` 与 `+0.0849 dB / −22.4% RMSE / −51.5% rot` 实测提升。[实测报告](ROUND34-20261225.md)

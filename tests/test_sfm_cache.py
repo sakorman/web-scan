@@ -99,3 +99,28 @@ def test_original_images_are_verified_even_if_cache_exists(tmp_path):
     image.write_bytes(b"changed")
     with pytest.raises(ValueError, match="校验失败"):
         validate_inputs(tmp_path, manifest)
+
+
+def test_publish_snapshot_hashes_each_file_once_and_rejects_empty_scene(tmp_path, monkeypatch):
+    import webscan.sfm_cache as sfm_cache
+
+    source = tmp_path / "run"
+    make_scene(source)
+    calls = []
+    real_sha = sfm_cache.file_sha256
+
+    def counted_sha(path: Path) -> str:
+        calls.append(path.name)
+        return real_sha(path)
+
+    monkeypatch.setattr(sfm_cache, "file_sha256", counted_sha)
+    cache = tmp_path / "cache/key"
+    publish_snapshot(source, cache, "key")
+    assert sorted(calls) == ["0001.jpg", "cameras.bin", "scene.json"]
+
+    bad = tmp_path / "bad_run"
+    scene = make_scene(bad)
+    scene["points"] = []
+    (bad / "scene.json").write_text(json.dumps(scene))
+    with pytest.raises(ValueError, match="校验失败"):
+        publish_snapshot(bad, tmp_path / "cache/bad", "bad")

@@ -2,7 +2,37 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-26
+
+### 修复 `sfm_cache.publish_snapshot` 重复全量哈希冗余与校验复用
+
+`webscan/sfm_cache.py` 原 `publish_snapshot()` 在遍历临时快照计算全量文件 `file_sha256` 并写入 `complete.json` 后，又立即调用 `verified_snapshot(partial, key)` 将已拷贝的 `undistorted/images/*`、稀疏模型与 `scene.json` 全量重读并二次哈希。现提取共享结构校验 `_valid_snapshot_manifest()` 在写入 `complete.json` 前基于内存摘要直接完成一致性检查，并将 `file_sha256()` 简化为 `hashlib.file_digest`（同 `webscan/brush.py`）；`restore_snapshot()` 复用缓存时仍保留完整 `verified_snapshot` 逐文件大小与 SHA-256 校验。同条件 5 次微基准实测单次快照发布从 `0.0323 → 0.0190 s`（`office`, `16.24 MiB`）与 `0.0956 → 0.0647 s`（`tum_desk`, `21.71 MiB`）；新增 `tests/test_sfm_cache.py` 单次哈希计数与空场景拒收回归（`410 passed, 1 skipped`、`25` 项前端单测、构建通过），并在 `eth3d-pipes` 实测冷/热复用（`cache_publish=0.0165 s`、`restore=0.0178 s`）。[性能记录](docs/PERFORMANCE.md)
+
+### 放弃稀疏实拍开启 `sift.estimate_affine_shape=True`
+
+在 `< 48` 帧稀疏 `SINGLE + RADIAL` 场景（`pipes` 14 张与 `office` 26 张）实测单独开启 `sift.estimate_affine_shape=True` 接入 `1024px / 6,000 步` `brush_app_fused`：虽在 `office` 首对原图留出升 `+1.2577 dB / +0.01813 SSIM` 且 SfM 略快 `0.56–0.65 s`，但仿射椭圆回归使两场景重投影误差上升（`pipes 0.5768 → 0.6312 px`、`office 0.6954 → 0.7630 px`），导致 `pipes` 高斯数增 `+8.0%`（`74,723 → 80,712`）、GPU 慢 `+5.18 s`、原图域留出退化 **`−0.8389 dB / −0.00259 SSIM`**。未通过零退化门槛，维持默认 `estimate_affine_shape=False`。[实测记录](docs/ROUND40-20261226.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/feature/sift.cc)
+
+### 放弃密集场景 `guided_matching=False + sift.max_ratio = 0.83`
+
+继第 36–37 轮在 `0.80 / 0.85` 间的分化表现，本轮在 `caffeinate -ims` 下对 96 帧 `TUM desk` 与 `TUM xyz` 实测 `guided_matching=False + sift.max_ratio=0.83`：虽将 `TUM xyz` SfM 缩至 `35.92 s`（`−51.8%`）、留出 `+0.0592 dB / +0.00025 SSIM`，并将 `TUM desk` SfM 缩至 `25.96 s`（`−29.2%`）、Sim3 改善至 `1.492 cm / 1.041°`，但 `TUM desk` 稀疏点仍下降 `25.5%`（`16,391 → 12,211`），原图域 `pair1` PSNR 回落 `−0.1558 dB`。不予采用，维持 `guided_matching=True, max_ratio=0.80`。[实测记录](docs/ROUND39-20261226.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃在稀疏实拍保留高视差二视角三角化点（`err < 1.0/0.8 px & angle >= 8°/10°`）
+
+在 `< 48` 帧稀疏 `SINGLE + RADIAL` 输入（`ETH3D pipes` 14 张与 `office` 26 张）测试开启 `ignore_two_view_tracks=False` 后仅保留高精度/大交会角二视角点（`<1.0 px & >=8°`、` <0.8 px & >=10°`）接入 `1024px / 6,000 步` `brush_app_fused`：虽然 `office` 原始域留出提高 `+0.8749 dB / +0.01411 SSIM` 与 `+0.1594 dB / +0.00811 SSIM`，但在 `pipes` 上仍导致高斯数增加 `+18.4%–+24.2%`（`77,700 → 91,999 / 96,538`）且原始域 PSNR 分别下降 `−0.8620 dB` 与 `−0.1139 dB`。未通过零退化门槛，维持 `ignore_two_view_tracks=True`。[实测记录](docs/ROUND38-20261226.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/blob/3.13.0/src/colmap/sfm/incremental_triangulator.h)
+
 ## 2026-12-25
+
+### 放弃在密集 `OPENCV` 场景关闭 `guided_matching` 并放宽 `sift.max_ratio = 0.85`
+
+针对第 36 轮直接关闭 `guided_matching` 导致 `TUM desk` 缺失斜角稀疏点的问题，进一步测试在 `>= 48` 帧密集 `SINGLE + OPENCV` 输入采用 `guided_matching=False + sift.max_ratio=0.85` 的单次匹配方案。96 帧 `TUM desk` 与 `TUM xyz` 三对 `ABBAAB` 冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 对照显示：`TUM desk` 原图域留出 3/3 正向提升（均值 `+0.1156 dB / +0.00065 SSIM`），SfM 缩短至 `28.45 / 29.67 s`、Sim3 RMSE `1.556 → 1.523 cm`（旋转 `1.101° → 1.059°`）；`TUM xyz` 清醒 SfM 从 `69.34 → 39.89 s`（`−42.5%`）、RMSE `0.961 → 0.922 cm`、稀疏点增 `+19.7%`（`9,980 → 11,947`），父进程峰值内存均降 `77%–86%`。但 `TUM xyz` 下游原图域 3/3 配对 SSIM 均微负（`−0.00008 / −0.00257 / −0.00030`，均值 `−0.00098`、PSNR 均值 `−0.0114 dB`，受 `0.85` 弱近邻及宿主机睡眠期间 `pair2` 波动影响），未通过全场景零退化门槛，维持 `guided_matching=True, max_ratio=0.80`。[实测记录](docs/ROUND37-20261225.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃在密集单相机 `OPENCV` 场景直接关闭 `guided_matching`
+
+针对 96 帧 `OPENCV` 序列 `match_exhaustive` 与增量建图合占 SfM 约 `82%–90%` 耗时的问题，在 `tum_desk` 与 `tum_xyz` 上执行 12 次冷启动 SfM + `1024px / 6,000 步` `brush_app_fused` 交错 `ABBAAB` 对照关闭 `guided_matching`（`< 48` 帧保持 `True` 不变）。虽将 `tum_desk` 与 `tum_xyz` 端到端分别提速 `−21.86 s`（`126.75 → 104.89 s`）与 `−38.98 s`（`143.13 → 104.15 s`），且 `tum_xyz` 原图域留出均值 `+0.0688 dB / +0.00054 SSIM`，但在 `tum_desk` 上稀疏三维点减少 `33.9%`（`16,396 → 10,841`）、Sim3 旋转中位误差升高 `+19.5%`（`1.101° → 1.316°`），下游 `1024px` 留出 **3/3** 负向（均值 `−0.1414 dB / −0.00113 SSIM`）。未通过无退化门槛，维持 `guided_matching=True`。[实测记录](docs/ROUND36-20261225.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
+
+### 放弃在稀疏多视角实拍降低 `sift.peak_threshold`（`0.0040 / 0.0045`）
+
+基于 [`0841e6b`](https://github.com/sakorman/web-scan/commit/0841e6b) 检查 `< 48` 帧稀疏实拍（`ETH3D pipes` 14 张与 `ETH3D office` 26 张）特征召回率瓶颈：针对默认 `sift.peak_threshold = 0.00667` 每张仅提 `1,413–2,955` 个关键点的现象，分别测试 `peak_threshold = 0.0045 / 0.0040`（并先以 CPU 探针排除了 `domain_size_pooling=True` 的高重投影问题）。在 `1024px / 6,000 步` `brush_app_fused` 同条件实测中，两档阈值虽使 `pipes` / `office` 稀疏点增多至 `2,316–2,436` / `3,369–3,667`，但低对比度弱峰同时抬高重投影并导致 `office` 高斯点数膨胀 `+27.3%–+32.3%`（`74,402 → 94,708 / 98,400`）、GPU 训练变慢 `+5.19` 至 `+8.21 s`，原始域 PSNR 在 `office` 均下降（`−0.2525 dB` 与 `−0.8294 dB`），`pipes` `0.0040` SSIM 亦微跌 `−0.00266`。未通过无退化门槛，维持默认 `0.00667`。[实测记录](docs/ROUND35-20261225.md) · [COLMAP 3.13.0](https://github.com/colmap/colmap/tree/3.13.0)
 
 ### 密集单相机采集（`>= 48` 帧）自动启用 `OPENCV` 共享镜头内参
 

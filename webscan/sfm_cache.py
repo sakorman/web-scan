@@ -16,11 +16,8 @@ from pathlib import Path
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def pipeline_signature() -> dict:
@@ -55,6 +52,22 @@ def validate_inputs(source: Path, manifest: dict) -> None:
             raise ValueError("采集文件校验失败，照片已发生变化；请重新采集。")
 
 
+def _valid_snapshot_manifest(records: dict, scene: dict) -> bool:
+    if "scene.json" not in records or not any(
+        name.startswith("undistorted/sparse/") for name in records
+    ):
+        return False
+    if not scene.get("views") or not scene.get("points"):
+        return False
+    return all(
+        isinstance(view, dict)
+        and isinstance(view.get("image"), str)
+        and view["image"] in records
+        and view["image"].startswith("undistorted/images/")
+        for view in scene["views"]
+    )
+
+
 def verified_snapshot(root: Path, key: str) -> bool:
     try:
         descriptor = json.loads((root / "complete.json").read_text())
@@ -67,10 +80,6 @@ def verified_snapshot(root: Path, key: str) -> bool:
             if file.is_file() and file.name != "complete.json"
         }
         if actual != set(records):
-            return False
-        if "scene.json" not in records or not any(
-            name.startswith("undistorted/sparse/") for name in records
-        ):
             return False
         for name, record in records.items():
             relative = Path(name)
@@ -85,12 +94,7 @@ def verified_snapshot(root: Path, key: str) -> bool:
             ):
                 return False
         scene = json.loads((root / "scene.json").read_text())
-        if not scene["views"] or not scene["points"]:
-            return False
-        return all(
-            v["image"] in records and v["image"].startswith("undistorted/images/")
-            for v in scene["views"]
-        )
+        return _valid_snapshot_manifest(records, scene)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -132,11 +136,11 @@ def publish_snapshot(source: Path, root: Path, key: str) -> None:
             for file in sorted(partial.rglob("*"))
             if file.is_file()
         }
+        if not _valid_snapshot_manifest(records, scene):
+            raise ValueError("SfM 中间结果校验失败")
         (partial / "complete.json").write_text(
             json.dumps({"key": key, "files": records})
         )
-        if not verified_snapshot(partial, key):
-            raise ValueError("SfM 中间结果校验失败")
         # Invalid old caches are derived data. Never touch original capture assets.
         if root.exists():
             shutil.rmtree(root)
