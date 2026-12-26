@@ -1,17 +1,18 @@
 import io
 import json
 import math
+import struct
 import subprocess
 import sys
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 from webscan import api
 from webscan.api import create_app
-from webscan.image_metadata import focal_length_35mm, focal_length_exif
+from webscan.image_metadata import convert_to_srgb, focal_length_35mm, focal_length_exif
 
 
 def jpeg(focal=35, orientation=1):
@@ -200,3 +201,118 @@ with pycolmap.Database.open(root/'database.db') as db:
     fallback = next(c for c in cameras if not c["prior"])
     assert prior["focal"] == pytest.approx(20 / 43.27 * math.hypot(128, 96))
     assert fallback["focal"] == pytest.approx(1.2 * 128)
+
+
+def _display_p3_icc_bytes():
+    """Build a minimal ICC v2.1 Display P3 profile so tests stay OS-independent."""
+
+    def s15f16(value):
+        return int(round(value * 65536))
+
+    def xyz_tag(x, y, z):
+        return b"XYZ " + b"\x00" * 4 + struct.pack(">iii", s15f16(x), s15f16(y), s15f16(z))
+
+    t = np.linspace(0.0, 1.0, 1024)
+    lin = np.where(t <= 0.04045, t / 12.92, ((t + 0.055) / 1.055) ** 2.4)
+    vals = np.clip(np.round(lin * 65535), 0, 65535).astype(">u2").tobytes()
+    trc_tag = b"curv" + b"\x00" * 4 + struct.pack(">I", 1024) + vals
+    desc_bytes = b"Display P3\x00"
+    desc_tag = b"desc" + b"\x00" * 4 + struct.pack(">I", len(desc_bytes)) + desc_bytes + b"\x00" * 67
+    cprt_tag = b"text" + b"\x00" * 4 + b"Public Domain\x00"
+    tags = [
+        (b"desc", desc_tag),
+        (b"cprt", cprt_tag),
+        (b"wtpt", xyz_tag(0.950455, 1.0, 1.089058)),
+        (b"rXYZ", xyz_tag(0.515121, 0.241196, -0.001053)),
+        (b"gXYZ", xyz_tag(0.291977, 0.692245, 0.041885)),
+        (b"bXYZ", xyz_tag(0.157104, 0.066574, 0.784073)),
+        (b"rTRC", trc_tag),
+        (b"gTRC", trc_tag),
+        (b"bTRC", trc_tag),
+    ]
+    offset = 128 + 4 + 12 * len(tags)
+    tag_table = [struct.pack(">I", len(tags))]
+    data_chunks = []
+    for sig, payload in tags:
+        padded = payload + (b"\x00" * ((4 - len(payload) % 4) % 4))
+        tag_table.append(struct.pack(">4sII", sig, offset, len(payload)))
+        data_chunks.append(padded)
+        offset += len(padded)
+    header = struct.pack(
+        ">I4sI4s4s4s6H4s4sI4s4sQI3i4s44s",
+        offset,
+        b"lcms",
+        0x02100000,
+        b"mntr",
+        b"RGB ",
+        b"XYZ ",
+        2026,
+        1,
+        1,
+        0,
+        0,
+        0,
+        b"acsp",
+        b"APPL",
+        0,
+        b"\x00" * 4,
+        b"\x00" * 4,
+        0,
+        0,
+        s15f16(0.9642),
+        s15f16(1.0),
+        s15f16(0.8249),
+        b"\x00" * 4,
+        b"\x00" * 44,
+    )
+    return header + b"".join(tag_table) + b"".join(data_chunks)
+
+
+def test_upload_converts_display_p3_icc_to_match_srgb_reference(tmp_path):
+    srgb_profile = ImageCms.createProfile("sRGB")
+    srgb_bytes = ImageCms.ImageCmsProfile(srgb_profile).tobytes()
+    p3_bytes = _display_p3_icc_bytes()
+    p3_profile = ImageCms.ImageCmsProfile(io.BytesIO(p3_bytes))
+
+    arr = np.full((512, 512, 3), (120, 75, 45), dtype=np.uint8)
+    arr[128:384, 128:384] = (43, 174, 135)
+    srgb_img = Image.fromarray(arr)
+
+    buf_srgb = io.BytesIO()
+    srgb_img.save(buf_srgb, "PNG", icc_profile=srgb_bytes)
+
+    p3_img = ImageCms.profileToProfile(srgb_img, srgb_profile, p3_profile, outputMode="RGB")
+    assert p3_img.getpixel((256, 256))[0] > 75
+    buf_p3 = io.BytesIO()
+    p3_img.save(buf_p3, "PNG", icc_profile=p3_bytes)
+
+    with TestClient(create_app(tmp_path, run_worker=False)) as client:
+        sid = client.post("/api/sessions", json={}).json()["id"]
+        res_srgb = client.post(
+            f"/api/sessions/{sid}/frames",
+            files={"file": ("srgb.png", buf_srgb.getvalue(), "image/png")},
+        )
+        res_p3 = client.post(
+            f"/api/sessions/{sid}/frames",
+            files={"file": ("display-p3.png", buf_p3.getvalue(), "image/png")},
+        )
+        assert res_srgb.status_code == 200 and res_p3.status_code == 200
+        out_srgb = Image.open(
+            io.BytesIO(client.get(f"/api/sessions/{sid}/frames/{res_srgb.json()['id']}").content)
+        )
+        out_p3 = Image.open(
+            io.BytesIO(client.get(f"/api/sessions/{sid}/frames/{res_p3.json()['id']}").content)
+        )
+        rgb_srgb = out_srgb.getpixel((256, 256))
+        rgb_p3 = out_p3.getpixel((256, 256))
+        for ch_srgb, ch_p3, ch_ref in zip(rgb_srgb, rgb_p3, (43, 174, 135)):
+            assert abs(ch_srgb - ch_ref) <= 3
+            assert abs(ch_p3 - ch_ref) <= 3
+            assert abs(ch_srgb - ch_p3) <= 3
+
+
+def test_convert_to_srgb_ignores_invalid_icc_profile():
+    img = Image.new("RGB", (32, 32), (43, 174, 135))
+    converted = convert_to_srgb(img, b"corrupt-icc-profile")
+    assert converted.mode == "RGB"
+    assert converted.getpixel((16, 16)) == (43, 174, 135)
