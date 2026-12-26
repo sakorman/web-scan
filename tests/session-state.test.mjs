@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, canDeleteSession } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -161,5 +161,17 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /--cert\b/);
   assert.match(markup, /--key\b/);
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
+});
+
+test('canDeleteSession allows deleting completed idle projects and blocks active/busy/capturing ones', () => {
+  const succeeded = { id: 'j1', status: 'succeeded' };
+  const running = { id: 'j2', status: 'running' };
+  const queued = { id: 'j3', status: 'queued' };
+  assert.equal(canDeleteSession({ job: succeeded, jobs: [succeeded] }, succeeded, false, false), true);
+  assert.equal(canDeleteSession({ job: succeeded, jobs: [running, succeeded] }, succeeded, false, false), false);
+  assert.equal(canDeleteSession({ job: queued, jobs: [queued] }, queued, false, false), false);
+  assert.equal(canDeleteSession({ job: succeeded, jobs: [succeeded] }, succeeded, true, false), false);
+  assert.equal(canDeleteSession({ job: succeeded, jobs: [succeeded] }, succeeded, false, true), false);
+  assert.equal(canDeleteSession(null, succeeded, false, false), false);
 });
 
