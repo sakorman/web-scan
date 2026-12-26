@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, formatDownloadVersionSummary, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -163,3 +163,35 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
 });
 
+test('formatDownloadVersionSummary distinguishes versions with same file sizes and falls back to short id', () => {
+  const ts1 = 1765350000;
+  const ts2 = 1765353600;
+  const v1 = formatDownloadVersionSummary({
+    id: '11112222333344445555666677778888',
+    updated: ts1,
+    config: { steps: 3000, resolution: 512 },
+    report: { gaussians: 14453 },
+  });
+  const v2 = formatDownloadVersionSummary({
+    id: 'aaaabbbbccccddddeeeeffff00001111',
+    updated: ts2,
+    config: { steps: 3000, resolution: 512 },
+    report: { gaussians: 14746 },
+  });
+
+  assert.ok(v1.includes('14,453 个高斯'));
+  assert.ok(v1.includes(new Date(ts1 * 1000).toLocaleString('zh-CN')));
+  assert.ok(v2.includes('14,746 个高斯'));
+  assert.ok(v2.includes(new Date(ts2 * 1000).toLocaleString('zh-CN')));
+  assert.notEqual(v1, v2);
+
+  // Older record missing timestamp falls back to short job id.
+  const noTime = formatDownloadVersionSummary({
+    id: 'deadbeef1234567890abcdef12345678',
+    updated: null,
+    config: { steps: 3000, resolution: 512 },
+    report: { gaussians: 14453 },
+  });
+  assert.ok(noTime.includes('14,453 个高斯'));
+  assert.ok(noTime.includes('版本 deadbeef'));
+});

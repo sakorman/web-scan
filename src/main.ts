@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, formatDownloadVersionSummary, plyColorDescription, mobileGuideMarkup, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -520,13 +520,15 @@ function formatFileSize(bytes:number){
 }
 async function showDownloads(){
   if(job?.status!=='succeeded')return;
-  const jid=job.id;
-  const root=dialog('下载 3DGS 模型','<p class="dialog-intro">正在读取可下载文件…</p>','small-dialog');
+  const current=job;
+  const jid=current.id;
+  const versionSummary=formatDownloadVersionSummary(current);
+  const root=dialog('下载 3DGS 模型',`<p class="download-version">${esc(versionSummary)}</p><p class="dialog-intro">正在读取可下载文件…</p>`,'small-dialog');
   const pane=root.querySelector('dialog')!;
   try{
     const result:{files:{name:string;bytes:number;filename:string;url:string}[]}=await api(`/jobs/${jid}/artifacts`);
     if(job?.id!==jid||!pane.isConnected)return;
-    const colorModel = job?.report?.color_model;
+    const colorModel = current.report?.color_model;
     const hasSpz = result.files.some(file => file.name.endsWith('.spz'));
     const labels:Record<string,[string,string]>={
       'preview.spz':['压缩高斯 SPZ','轻量高压缩格式，适合网页分享与查看'],
@@ -538,13 +540,13 @@ async function showDownloads(){
     const files=result.files.filter(file=>labels[file.name]);
     const intro=formatDownloadIntro(files);
     const colorNote=formatDownloadColorNote(colorModel, hasSpz);
-    pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">${esc(intro)}</p><div class="download-list">${files.map(file=>{
+    pane.querySelector('.dialog-body')!.innerHTML=`<p class="download-version">${esc(versionSummary)}</p><p class="dialog-intro">${esc(intro)}</p><div class="download-list">${files.map(file=>{
       const isRec = file.name === 'preview.spz' || (file.name === 'gaussians.ply' && !hasSpz);
       const tag = file.name === 'preview.spz' ? '<em>推荐分享</em>' : file.name === 'gaussians.ply' ? (hasSpz ? '<em>完整参数</em>' : '<em>推荐</em>') : '';
       return `<a class="download-option ${isRec?'recommended':''}" href="${esc(file.url)}" download="${esc(file.filename)}">${icon('download')}<span><strong>${labels[file.name][0]}${tag}</strong><small>${labels[file.name][1]}</small><span class="file-size">${formatFileSize(file.bytes)}</span></span></a>`;
     }).join('')||'<p class="download-empty">文件已不在本机，请重新重建。</p>'}</div><p class="download-note">${esc(colorNote)}</p>`;
     createIcons({icons});
-  }catch(error){if(pane.isConnected)pane.querySelector('.dialog-body')!.innerHTML=`<p class="dialog-intro">无法读取下载文件：${esc((error as Error).message)}</p>`;}
+  }catch(error){if(pane.isConnected)pane.querySelector('.dialog-body')!.innerHTML=`<p class="download-version">${esc(versionSummary)}</p><p class="dialog-intro">无法读取下载文件：${esc((error as Error).message)}</p>`;}
 }
 async function showLog(){
   if(!job)return;const jid=job.id;

@@ -197,3 +197,33 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+/** Format the active model summary shown under the download dialog title. */
+export function formatDownloadVersionSummary(job: {
+  id: string;
+  updated?: number | null;
+  config?: { steps?: number; resolution?: number } | null;
+  report?: { gaussians?: number | null } | null;
+}): string {
+  const parts: string[] = [];
+  const steps = job.config?.steps;
+  const resolution = job.config?.resolution;
+  if (
+    typeof steps === 'number' &&
+    Number.isFinite(steps) &&
+    typeof resolution === 'number' &&
+    Number.isFinite(resolution)
+  ) {
+    parts.push(`${steps.toLocaleString('zh-CN')} 步 · ${resolution.toLocaleString('zh-CN')} 像素`);
+  }
+  const gaussians = job.report?.gaussians;
+  if (typeof gaussians === 'number' && Number.isFinite(gaussians)) {
+    parts.push(`${gaussians.toLocaleString('zh-CN')} 个高斯`);
+  }
+  if (typeof job.updated === 'number' && Number.isFinite(job.updated) && job.updated > 0) {
+    parts.push(new Date(job.updated * 1000).toLocaleString('zh-CN'));
+  } else {
+    parts.push(`版本 ${job.id.slice(0, 8)}`);
+  }
+  return parts.join(' · ');
+}
