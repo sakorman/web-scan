@@ -197,3 +197,36 @@ export function mobileGuideMarkup(): string {
   .venv/bin/python -m webscan --host 0.0.0.0 \\
   --cert /path/to/trusted-cert.pem --key /path/to/private-key.pem</code></pre></li><li><strong>手机访问：</strong>手机浏览器访问 <code>https://&lt;电脑IP&gt;:8787</code>，授权摄像头权限后即可采集拍摄。</li></ol><p class="guide-note">提示：页面进入后台会自动暂停拍摄，已缓存的照片在返回后继续上传。仅适合本机或受信任局域网使用，请勿直接暴露到公网。</p></div></details>`;
 }
+
+export type SharedRetrySummary = {
+  attempted?: boolean;
+  auto?: { registered_images?: number; input_images?: number };
+  shared?: { registered_images?: number; input_images?: number };
+};
+
+export type AutoSharedCameraNoteOptions = {
+  cameraModeEffective?: string | null;
+  requestedCameraMode?: string | null;
+  cameraModel?: string | null;
+  registeredImages?: number | null;
+  inputImages?: number | null;
+  retry?: SharedRetrySummary | null;
+};
+
+/** Describe auto-promoted shared camera intrinsics using the actual solved model. */
+export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions): string {
+  if (options.cameraModeEffective !== 'shared' || options.requestedCameraMode !== 'auto') {
+    return '';
+  }
+  const fmt = (n?: number | null) => typeof n === 'number' ? n.toLocaleString('zh-CN') : '—';
+  const model = typeof options.cameraModel === 'string' && options.cameraModel.trim()
+    ? options.cameraModel.trim()
+    : '';
+  if (options.retry?.attempted) {
+    const auto = options.retry.auto ?? {};
+    const shared = options.retry.shared ?? {};
+    const modelSuffix = model ? `（${model}）` : '';
+    return `自动内参先定位 ${fmt(auto.registered_images)} / ${fmt(auto.input_images)} 张，已在同尺寸照片上重试同镜头内参${modelSuffix}，最终定位 ${fmt(shared.registered_images)} / ${fmt(shared.input_images)} 张。`;
+  }
+  return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
+}

@@ -2,6 +2,13 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-28
+
+### 修复质量报告 `auto → shared` 分支硬编码 `RADIAL` 并记录第 42 轮密集建图 CPU 筛查
+
+- **界面修复（已采用）**：第 34 轮为 `>= 48` 帧同镜头采集启用 `OPENCV` 共享内参后，`src/main.ts` `showQualityReport()` 仍在 `camera_mode="auto"` 自动转为 `"shared"` 时硬编码显示 `"共享 RADIAL 镜头内参完成定位"`。现于 `src/session-state.ts` 提取 `formatAutoSharedCameraNote()`，按 `report.camera_model` 动态输出 `OPENCV` / `RADIAL`（历史缺省值回退 `RADIAL`）并在自动重试分支补充求解模型；`tests/session-state.test.mjs` 新增 4 组分支断言，`npm run test:web`（`26` 项）、`npm run build`（`tsc --noEmit` + Vite `1.09 s`）、`.venv/bin/python -m pytest tests/ -q`（`410 passed, 1 skipped`）及无头 Chrome（`1280×720`、`390×844`）质量报告实测通过（`0` 运行时异常）。
+- **COLMAP CPU 探针（均未采用）**：剖析 `TUM desk / xyz` 密集 `OPENCV` 建图确认 `> 83%` 时间耗在增量全局 BA，随后在 CPU 上筛查 `ba_global_ignore_redundant_points3D=True`（微省 `~1 s` 但双场景旋转中位误差同向微升 `1.091° → 1.111°`、`1.187° → 1.197°`）、`ImageSelectionMethod` `MAX_VISIBLE_POINTS_NUM/RATIO`（`rot` 升至 `1.129° / 1.145°`）、`complete_max_transitivity=2`（`tum_xyz` 建图增至 `35.72 s` 且误差略升）、`filter/merge/complete_max_reproj_error=3.0`（`tum_xyz` 增至 `38.75 s`、`0.977 cm / 1.211°`），以及离线无词表调用 `match_vocabtree`（`visual_index.cc:653` 中止）。均未接入主流程。详细数据见 [第 42 轮记录](docs/ROUND42-20261228.md)。
+
 ## 2026-12-26
 
 ### 修复 `sfm_cache.publish_snapshot` 重复全量哈希冗余与校验复用

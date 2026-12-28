@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -161,5 +161,51 @@ test('mobileGuideMarkup renders accessible collapsible details with actionable H
   assert.match(markup, /--cert\b/);
   assert.match(markup, /--key\b/);
   assert.match(markup, /https:\/\/(?:&lt;|<)电脑IP(?:&gt;|>):8787/);
+});
+
+test('formatAutoSharedCameraNote displays solved camera model including OPENCV for dense captures', () => {
+  assert.equal(
+    formatAutoSharedCameraNote({
+      cameraModeEffective: 'shared',
+      requestedCameraMode: 'auto',
+      cameraModel: 'OPENCV',
+      registeredImages: 96,
+      inputImages: 96,
+    }),
+    '已识别为同尺寸单相机采集，共享 OPENCV 镜头内参完成定位（96 / 96 张）。',
+  );
+  assert.equal(
+    formatAutoSharedCameraNote({
+      cameraModeEffective: 'shared',
+      requestedCameraMode: 'auto',
+      cameraModel: null,
+      registeredImages: 26,
+      inputImages: 26,
+    }),
+    '已识别为同尺寸单相机采集，共享 RADIAL 镜头内参完成定位（26 / 26 张）。',
+  );
+  assert.equal(
+    formatAutoSharedCameraNote({
+      cameraModeEffective: 'shared',
+      requestedCameraMode: 'auto',
+      cameraModel: 'OPENCV',
+      retry: {
+        attempted: true,
+        auto: { registered_images: 70, input_images: 96 },
+        shared: { registered_images: 96, input_images: 96 },
+      },
+    }),
+    '自动内参先定位 70 / 96 张，已在同尺寸照片上重试同镜头内参（OPENCV），最终定位 96 / 96 张。',
+  );
+  assert.equal(
+    formatAutoSharedCameraNote({
+      cameraModeEffective: 'shared',
+      requestedCameraMode: 'shared',
+      cameraModel: 'OPENCV',
+      registeredImages: 96,
+      inputImages: 96,
+    }),
+    '',
+  );
 });
 
