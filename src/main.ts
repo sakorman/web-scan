@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, photoDialogArrowStep, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -488,6 +488,7 @@ function showPhoto(index:number,returnToReport?:()=>void){
     if(drag?.id===event.pointerId)pane.scrollTo(drag.left+drag.x-event.clientX,drag.top+drag.y-event.clientY);
   };
   pane.onlostpointercapture=()=>{drag=null;};
+  const dialogEl=root.querySelector<HTMLDialogElement>('dialog')!;
   const title=root.querySelector<HTMLElement>('#dialog-title')!;
   const previous=root.querySelector<HTMLButtonElement>('#photo-prev')!;
   const next=root.querySelector<HTMLButtonElement>('#photo-next')!;
@@ -499,16 +500,46 @@ function showPhoto(index:number,returnToReport?:()=>void){
     previous.disabled=index===0;
     next.disabled=index===frames.length-1;
   }
-  previous.onclick=()=>{
-    index--;
+  function stepPhoto(delta:-1|1,moveFocus:boolean){
+    const target=index+delta;
+    if(target<0||target>=frames.length)return;
+    index=target;
     displayPhoto();
-    (previous.disabled?next:previous).focus();
+    if(delta<0&&(moveFocus||document.activeElement===previous&&previous.disabled)){
+      (previous.disabled?next:previous).focus();
+    }else if(delta>0&&(moveFocus||document.activeElement===next&&next.disabled)){
+      (next.disabled?previous:next).focus();
+    }
+  }
+  previous.onclick=()=>stepPhoto(-1,true);
+  next.onclick=()=>stepPhoto(1,true);
+  const isEditableTarget=(target:EventTarget|null)=>{
+    if(!(target instanceof HTMLElement))return false;
+    return target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(target.tagName);
   };
-  next.onclick=()=>{
-    index++;
-    displayPhoto();
-    (next.disabled?previous:next).focus();
-  };
+  const keyController=new AbortController();
+  window.addEventListener('keydown',event=>{
+    if(!dialogEl.isConnected||!dialogEl.open){
+      keyController.abort();
+      return;
+    }
+    const step=photoDialogArrowStep({
+      key:event.key,
+      altKey:event.altKey,
+      ctrlKey:event.ctrlKey,
+      metaKey:event.metaKey,
+      shiftKey:event.shiftKey,
+      defaultPrevented:event.defaultPrevented,
+      isComposing:event.isComposing,
+      editableTarget:isEditableTarget(event.target)||isEditableTarget(document.activeElement),
+      actualSize:pane.classList.contains('actual-size'),
+      canPanHorizontally:pane.scrollWidth>pane.clientWidth+1,
+    });
+    if(!step)return;
+    event.preventDefault();
+    stepPhoto(step,false);
+  },{signal:keyController.signal});
+  dialogEl.addEventListener('close',()=>keyController.abort(),{once:true});
   root.querySelector('#photo-grid')!.addEventListener('click',returnToReport??showPhotos);
   displayPhoto();
 }
