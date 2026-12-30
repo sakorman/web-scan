@@ -2,6 +2,25 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2026-12-30
+
+### 第 45 轮密集场景离线 VLAD Top-36 与 Metal MPS Top-4 极线引导匹配
+
+- **问题**：96 帧 `OPENCV` 密集重访序列（`TUM xyz`）全配对穷举生成 `4,200` 对、`1,785,039` 条匹配，使匹配+建图拖慢至 `~65 s`（完整 SfM `72.19 s`），而直接关闭极线引导匹配会导致大斜扫序列丢失回环稀疏点。
+- **方案**：在 [webscan/mps_match.py](webscan/mps_match.py) 与 [webscan/reconstruction.py](webscan/reconstruction.py) 为 `>= 48` 帧且支持 Apple Metal (`mps`) 的 `exhaustive` 路径引入子进程隔离的 32 簇 VLAD Top-`36` 视觉相似选对、MPS `float16` 双向 Top-`4` 初筛与零重复乘向量化 Sampson 极线引导精化（`< 48` 帧与无 `mps` 环境维持 C++ `match_exhaustive`），并在 [webscan/sfm_cache.py](webscan/sfm_cache.py) 纳入缓存签名。
+- **实测结果**：双场景 3 对共 12 次严格交错 `ABBAAB`（冷启动 SfM + `1024px / 6,000` 步 `brush_app_fused` + `512px` 原始域 `compare_raw_quality`）均全部 `96/96` 注册：`TUM xyz` 匹配从 `30.07 → 16.95 s`（`-43.6%`）、总 SfM `72.19 → 54.78 s`（`-24.1%`）、端到端 `149.94 → 133.62 s`（`-16.32 s`）、稀疏点 `9,961 → 12,141`（`+21.9%`）、Sim3 中心 RMSE `0.961 → 0.923 cm`（`-4.0%`）、旋转 `1.195° → 1.070°`（`-10.5%`）、原图留出 **`+0.11299 dB / +0.00050 SSIM`**（3/3 PSNR 全正）；`TUM desk` 匹配 `13.29 → 12.51 s`、稀疏点 `16,391 → 18,890`（`+15.2%`）、Sim3 误差 `1.548 → 1.489 cm / 1.091° → 1.038°`、原图留出 **`+0.04240 dB / +0.00182 SSIM`**，代价为多建 `+2.5k` 稀疏点使 `TUM desk` 端到端略增 `+2.99 s`（`132.82 → 135.81 s`）。[完整报告与截图](docs/ROUND45-20261230.md)
+- **回归验证**：`pytest tests/ -q` `413 passed, 1 skipped`、`npm run test:web` `26/26`、`npm run build` 通过（`1.09s`）。
+
+### 第 44 轮 SIFT 匹配器、静止过滤与三角化/BA 收敛阈值 CPU 筛查（未改动代码）
+
+基于 [`5883361`](https://github.com/sakorman/web-scan/commit/5883361) 完成四类此前未测的 COLMAP 3.13.0 参数对照（均未通过零退化门槛，未更新代码或推送）：`SiftMatchingOptions.cpu_brute_force_matcher=True` 使 `pipes / office / TUM desk` 匹配耗时暴涨 `7.2×–10.9×`；`SiftMatchingOptions.max_distance=1.0` 未增加通过图对且使 `TUM desk` 匹配由 `14.00 → 15.03 s` 变慢；`create_max_angle_error=3.0`、`re_max_trials=2`、`init_min_tri_angle=10.0` 均拖慢建图，`ba_local_min_tri_angle=4.0` 差异在 `3.4%` 噪声内，放宽 refinement 容差虽在 `TUM xyz` 缩短建图+收口 `-3.64 s` 却抬高 `office` 重投影误差（`0.707 → 0.720 px`）；`TwoViewGeometryOptions.filter_stationary_matches=True` 导致 `pipes` 重投影恶化（`0.5756 → 0.5967 px`）且 `TUM desk` Sim3 误差微升。详见 [第 44 轮记录](docs/ROUND44-20261230.md)。
+
+## 2026-12-29
+
+### 第 43 轮密集 `OPENCV` BA 核函数、求解器、块配对、阈值与 `OMP_NUM_THREADS` 筛查（未改动代码）
+
+基于 [`5883361`](https://github.com/sakorman/web-scan/commit/5883361) 在 96 帧 `TUM desk` 与 `TUM xyz` 上完成六项 COLMAP 3.13.0 CPU 筛查，均维持现行配置不变：末轮全局 BA 维持 `LossFunctionType.TRIVIAL`（`2.16–2.47 s`，`SOFT_L1`/`CAUCHY` 慢至 `3.98–7.66 s` 且双场景中心 RMSE 均升高）与 `max_num_images_direct_dense_cpu_solver=50`（`tum_xyz` `2.78 s` 优于 `120` 的 `3.21 s`）；`block_size=100` 在清醒 `tum_xyz` 仅差 `< 0.4 s`；`min_num_inliers=30` 使 `tum_xyz` 建图增至 `37.37 s`、`rot 1.215°`；`sift.peak_threshold=0.009` 减少 `12.6%–13.7%` 稀疏点并升高 `tum_desk`（`1.577 cm`）与 `tum_xyz`（`0.971 cm / 1.250°`）误差；`Runner` 现行 `OMP_NUM_THREADS=4` 在 `tum_xyz` 优于 `8`（`45.34 + 3.07 s` 对 `50.01 + 4.13 s`）。未修改代码、未推送提交。[实测记录](docs/ROUND43-20261229.md)
+
 ## 2026-12-28
 
 ### 修复质量报告 `auto → shared` 分支硬编码 `RADIAL` 并记录第 42 轮密集建图 CPU 筛查

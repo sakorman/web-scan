@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
+import platform
 import shutil
 import sqlite3
 import subprocess
@@ -25,6 +27,9 @@ IMAGE_DETAIL_MAX_LONG_EDGE = 512
 REPROJECTION_OUTLIER_RATIO = 1.3
 MIN_REPROJECTION_OBSERVATIONS = 12
 SHARED_OPENCV_MIN_IMAGES = 48
+DENSE_MPS_MATCH_MIN_IMAGES = 48
+DENSE_MPS_MATCH_TOP_K = 36
+DENSE_MPS_MATCH_CANDIDATES = 4
 
 
 def camera_model_for_mode(camera_mode, image_count=None):
@@ -136,7 +141,157 @@ def _polish_global_bundle(reconstruction):
     pycolmap.bundle_adjustment(reconstruction, ba_options)
 
 
-def match_images(database, *, mode="exhaustive", sequential_overlap=10):
+def _can_use_dense_mps_matching(image_count: int | None) -> bool:
+    return (
+        image_count is not None
+        and image_count >= DENSE_MPS_MATCH_MIN_IMAGES
+        and platform.system() == "Darwin"
+        and platform.machine() == "arm64"
+        and os.environ.get("WEBSCAN_MPS_MATCH") != "0"
+    )
+
+
+def _apply_guided_from_cache(
+    database: Path,
+    cache_path: Path,
+    pairs_out: Path,
+    *,
+    min_cos: float = 0.755,
+    max_ratio: float = 0.80,
+    max_err_sq: float = 16.0,
+) -> int:
+    """Filter saved top-k descriptor candidates against each verified Fundamental matrix."""
+    import pycolmap
+
+    with cache_path.open("rb") as handle:
+        saved_cache = pickle.load(handle)
+    db = pycolmap.Database.open(str(database))
+    try:
+        names = {im.image_id: im.name for im in db.read_all_images()}
+        to_refine = []
+        for a, b in sorted(saved_cache.keys()):
+            tvg = db.read_two_view_geometry(a, b)
+            if len(tvg.inlier_matches) >= 15 and tvg.F is not None:
+                to_refine.append((a, b, tvg.F.astype(np.float32)))
+        if not to_refine:
+            return 0
+
+        homog = {}
+        for iid in names:
+            kps = db.read_keypoints(iid)[:, :2].astype(np.float32)
+            homog[iid] = np.column_stack((kps, np.ones(len(kps), dtype=np.float32)))
+
+        ratio_sq = max_ratio * max_ratio
+        passed_pairs: list[tuple[int, int]] = []
+        with pycolmap.DatabaseTransaction(db):
+            db.clear_matches()
+            db.clear_two_view_geometries()
+            for a, b, F in to_refine:
+                rv, ri, cv, ci = saved_cache[(a, b)]
+                rv = rv.astype(np.float32)
+                cv = cv.astype(np.float32)
+                x1, x2 = homog[a], homog[b]
+                Fx1 = x1 @ F.T
+                Ftx2 = x2 @ F
+                d1 = Fx1[:, 0] ** 2 + Fx1[:, 1] ** 2
+                d2 = Ftx2[:, 0] ** 2 + Ftx2[:, 1] ** 2
+
+                x2_r = x2[ri]
+                ep_r = (Fx1[:, None, :] * x2_r).sum(axis=2)
+                valid_r = (ep_r ** 2 / (d1[:, None] + d2[ri] + 1e-12)) <= max_err_sq
+                rv_m = np.where(valid_r, rv, -2.0)
+                j1_pos = np.argmax(rv_m, axis=1)
+                r_ar = np.arange(len(x1))
+                c1 = rv_m[r_ar, j1_pos]
+                j1 = ri[r_ar, j1_pos]
+                rv_m2 = rv_m.copy()
+                rv_m2[r_ar, j1_pos] = -2.0
+                c2 = np.maximum(np.max(rv_m2, axis=1), -1.0)
+                ok1 = (c1 >= min_cos) & ((1.0 - c1) <= ratio_sq * (1.0 - c2))
+
+                x1_c = x1[ci]
+                ep_c = (x1_c * Ftx2[None, :, :]).sum(axis=2)
+                valid_c = (ep_c ** 2 / (d1[ci] + d2[None, :] + 1e-12)) <= max_err_sq
+                cv_m = np.where(valid_c, cv, -2.0)
+                i2_pos = np.argmax(cv_m, axis=0)
+                c_ar = np.arange(len(x2))
+                bc1 = cv_m[i2_pos, c_ar]
+                i2 = ci[i2_pos, c_ar]
+                cv_m2 = cv_m.copy()
+                cv_m2[i2_pos, c_ar] = -2.0
+                bc2 = np.maximum(np.max(cv_m2, axis=0), -1.0)
+                ok2 = (bc1 >= min_cos) & ((1.0 - bc1) <= ratio_sq * (1.0 - bc2))
+
+                idx1 = np.flatnonzero(ok1)
+                cand2 = j1[idx1]
+                mut = ok2[cand2] & (i2[cand2] == idx1)
+                if np.any(mut):
+                    db.write_matches(
+                        a, b, np.column_stack((idx1[mut], cand2[mut])).astype(np.uint32)
+                    )
+                    passed_pairs.append((a, b))
+    finally:
+        db.close()
+
+    pairs_out.write_text("".join(f"{names[a]} {names[b]}\n" for a, b in passed_pairs))
+    return len(passed_pairs)
+
+
+def _match_dense_mps_vlad(
+    database: Path,
+    *,
+    top_k: int = DENSE_MPS_MATCH_TOP_K,
+    k_cand: int = DENSE_MPS_MATCH_CANDIDATES,
+) -> dict | None:
+    import pycolmap
+
+    pairs1 = database.parent / "mps-pairs-initial.txt"
+    pairs2 = database.parent / "mps-pairs-guided.txt"
+    cache_p = database.parent / "mps-topk.pkl"
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "webscan.mps_match",
+                "--db",
+                str(database),
+                "--pairs-out",
+                str(pairs1),
+                "--cache-out",
+                str(cache_p),
+                "--top-k",
+                str(top_k),
+                "--k-cand",
+                str(k_cand),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        ver_opts = pycolmap.TwoViewGeometryOptions(
+            ransac=pycolmap.RANSACOptions(random_seed=42)
+        )
+        if pairs1.is_file() and pairs1.stat().st_size > 0:
+            pycolmap.verify_matches(database, pairs1, ver_opts)
+        if cache_p.is_file():
+            refined = _apply_guided_from_cache(database, cache_p, pairs2)
+            if refined > 0 and pairs2.is_file() and pairs2.stat().st_size > 0:
+                pycolmap.verify_matches(database, pairs2, ver_opts)
+        return {
+            "mode": "vlad_mps_guided",
+            "top_k": top_k,
+            "k_cand": k_cand,
+            "ransac_seed": 42,
+        }
+    finally:
+        for artifact in (pairs1, pairs2, cache_p):
+            artifact.unlink(missing_ok=True)
+
+
+def match_images(database, *, mode="exhaustive", sequential_overlap=10, image_count=None):
     """Run the chosen COLMAP pairing strategy with the project's fixed checks.
 
     Sequential matching is intentionally opt-in here.  Its input order is part
@@ -149,6 +304,11 @@ def match_images(database, *, mode="exhaustive", sequential_overlap=10):
         not isinstance(sequential_overlap, int) or not 1 <= sequential_overlap <= 50
     ):
         raise ValueError("顺序匹配重叠范围需为 1–50")
+
+    if mode == "exhaustive" and _can_use_dense_mps_matching(image_count):
+        mps_result = _match_dense_mps_vlad(Path(database))
+        if mps_result is not None:
+            return mps_result
 
     import pycolmap
 
@@ -648,7 +808,10 @@ def _map_scene(
         _extract_features_isolated(db, images, camera_mode, image_names)
     progress("sfm", 0.17, "匹配视角与几何验证")
     matching = match_images(
-        db, mode=matching_mode, sequential_overlap=sequential_overlap
+        db,
+        mode=matching_mode,
+        sequential_overlap=sequential_overlap,
+        image_count=len(image_names),
     )
     sparse = work / "sparse"
     sparse.mkdir(exist_ok=True)

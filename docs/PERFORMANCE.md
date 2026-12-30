@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 密集采集（`>= 48` 帧）VLAD Top-36 叠加 Metal MPS Top-4 极线引导匹配 · 2026-12-30
+
+在 Apple Silicon 上为 `mode="exhaustive"` 且 `>= 48` 帧的密集采集新增进程隔离的 [webscan/mps_match.py](../webscan/mps_match.py)（32 簇 RootSIFT VLAD 互为 Top-`36` 选对 + Metal `mps` 双向 Top-`4` 矩阵互检），配合主进程 `pycolmap.verify_matches` 与零重复乘 Sampson 极线引导精化（`< 48` 帧与无 `mps` 环境保持 C++ `match_exhaustive`）。三对 `ABBAAB` 冷启动实测中，`TUM xyz` 匹配从 `30.07 → 16.95 s`（`-43.6%`）、总 SfM 从 `72.19 → 54.78 s`（`-24.1%`）、端到端从 `149.94 → 133.62 s`（`-16.32 s`），且 Sim3 中心与旋转误差改善 `-4.0% / -10.5%`；`TUM desk` 匹配从 `13.29 → 12.51 s`，因多重建出 `+15.2%` 稀疏点使端到端略增 `+2.99 s`，同时双场景留出 PSNR/SSIM 均正向提升。[实测报告](ROUND45-20261230.md)
+
 ## `sfm_cache.publish_snapshot` 消除二次全量 SHA-256 重算 · 2026-12-26
 
 `webscan/sfm_cache.py` 发布 SfM 缓存时由原本逐文件哈希后再次调用 `verified_snapshot` 全量重读重算，改为在写入 `complete.json` 前通过 `_valid_snapshot_manifest()` 完成内存结构与视图路径校验，同时 `file_sha256()` 采用 `hashlib.file_digest`。5 次同条件实测单次快照发布耗时由 `0.0323 → 0.0190 s`（`office`，`16.24 MiB`）与 `0.0956 → 0.0647 s`（`tum_desk`，`21.71 MiB`）；读取缓存复用路径继续保留完整的全文件大小与 SHA-256 校验。

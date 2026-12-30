@@ -200,3 +200,122 @@ def test_polish_global_bundle_runs_tight_convergence_with_bounded_threads(monkey
     assert opts.solver_options.function_tolerance == 0.0
     assert opts.solver_options.max_num_iterations == 50
     assert opts.solver_options.num_threads == 8
+
+
+def test_dense_mps_matching_gate_skips_sparse_and_falls_back_cleanly(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setitem(sys.modules, "pycolmap", fake_pycolmap(calls))
+    monkeypatch.setattr("webscan.reconstruction.platform.system", lambda: "Darwin")
+    monkeypatch.setattr("webscan.reconstruction.platform.machine", lambda: "arm64")
+    monkeypatch.delenv("WEBSCAN_MPS_MATCH", raising=False)
+
+    mps_calls = []
+    monkeypatch.setattr(
+        "webscan.reconstruction._match_dense_mps_vlad",
+        lambda db: (mps_calls.append(db), {"mode": "vlad_mps_guided", "top_k": 36, "k_cand": 4, "ransac_seed": 42})[1],
+    )
+
+    sparse_db = tmp_path / "sparse.db"
+    assert match_images(sparse_db, image_count=26) == {"mode": "exhaustive", "ransac_seed": 42}
+    assert mps_calls == []
+    assert len(calls) == 1
+
+    dense_db = tmp_path / "dense.db"
+    assert match_images(dense_db, image_count=96) == {
+        "mode": "vlad_mps_guided",
+        "top_k": 36,
+        "k_cand": 4,
+        "ransac_seed": 42,
+    }
+    assert mps_calls == [dense_db]
+
+    monkeypatch.setattr("webscan.reconstruction._match_dense_mps_vlad", lambda db: None)
+    assert match_images(dense_db, image_count=96) == {"mode": "exhaustive", "ransac_seed": 42}
+    assert len(calls) == 2
+
+
+def test_vlad_pairs_is_deterministic_and_undirected():
+    import numpy as np
+    from webscan.mps_match import vlad_pairs
+
+    rng = np.random.default_rng(7)
+    descs = {
+        iid: rng.integers(0, 255, size=(60, 128), dtype=np.uint8)
+        for iid in range(1, 55)
+    }
+    p1 = vlad_pairs(descs, top_k=10, n_clusters=8, seed=42)
+    p2 = vlad_pairs(descs, top_k=10, n_clusters=8, seed=42)
+    assert p1 == p2
+    assert p1
+    assert all(a < b for a, b in p1)
+
+
+def test_apply_guided_from_cache_filters_against_fundamental_matrix(monkeypatch, tmp_path):
+    import pickle
+    import numpy as np
+    from webscan.reconstruction import _apply_guided_from_cache
+
+    n_pts = 20
+    kp1 = np.column_stack((np.linspace(10, 80, n_pts), np.full(n_pts, 30.0))).astype(np.float32)
+    kp2 = np.column_stack((np.linspace(12, 82, n_pts), np.full(n_pts, 30.0))).astype(np.float32)
+    kp2[0, 1] = 50.0
+    F = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+    inliers = np.column_stack((np.arange(1, 18), np.arange(1, 18))).astype(np.uint32)
+
+    class FakeDB:
+        def __init__(self):
+            self.written = {}
+            self.cleared = False
+
+        def read_all_images(self):
+            return [SimpleNamespace(image_id=1, name="a.jpg"), SimpleNamespace(image_id=2, name="b.jpg")]
+
+        def read_two_view_geometry(self, a, b):
+            return SimpleNamespace(inlier_matches=inliers, F=F)
+
+        def read_keypoints(self, iid):
+            return kp1 if iid == 1 else kp2
+
+        def clear_matches(self):
+            self.cleared = True
+
+        def clear_two_view_geometries(self):
+            pass
+
+        def write_matches(self, a, b, m):
+            self.written[(a, b)] = m
+
+        def close(self):
+            pass
+
+    fake_db = FakeDB()
+    fake_colmap = SimpleNamespace(
+        Database=SimpleNamespace(open=lambda _path: fake_db),
+        DatabaseTransaction=lambda _db: nullcontext(),
+    )
+    monkeypatch.setitem(sys.modules, "pycolmap", fake_colmap)
+
+    rv = np.full((n_pts, 2), 0.5, dtype=np.float16)
+    ri = np.zeros((n_pts, 2), dtype=np.uint16)
+    cv = np.full((2, n_pts), 0.5, dtype=np.float16)
+    ci = np.zeros((2, n_pts), dtype=np.uint16)
+    for idx in range(n_pts):
+        rv[idx, 0] = np.float16(0.95)
+        ri[idx, 0] = idx
+        ri[idx, 1] = (idx + 1) % n_pts
+        cv[0, idx] = np.float16(0.95)
+        ci[0, idx] = idx
+        ci[1, idx] = (idx + 1) % n_pts
+    cache_path = tmp_path / "cache.pkl"
+    with cache_path.open("wb") as handle:
+        pickle.dump({(1, 2): (rv, ri, cv, ci)}, handle)
+
+    pairs_out = tmp_path / "guided.txt"
+    count = _apply_guided_from_cache(tmp_path / "test.db", cache_path, pairs_out)
+    assert count == 1
+    assert fake_db.cleared is True
+    assert pairs_out.read_text().strip() == "a.jpg b.jpg"
+
+    written = fake_db.written[(1, 2)]
+    assert len(written) == n_pts - 1
+    assert (0, 0) not in {(int(a), int(b)) for a, b in written}

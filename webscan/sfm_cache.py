@@ -28,7 +28,7 @@ def pipeline_signature() -> dict:
         "numpy": importlib.metadata.version("numpy"),
         "implementation": {
             name: file_sha256(root / name)
-            for name in ("reconstruction.py", "sfm.py", "sfm_cache.py")
+            for name in ("reconstruction.py", "mps_match.py", "sfm.py", "sfm_cache.py")
         },
     }
 
