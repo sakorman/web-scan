@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, resumeButtonLabel, formatResumeUploadResult } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -208,4 +208,14 @@ test('formatAutoSharedCameraNote displays solved camera model including OPENCV f
     '',
   );
 });
+
+test('resumeButtonLabel hides resume action unless capturing with queued pending frames', () => {
+  assert.equal(resumeButtonLabel('ready', 0), null);
+  assert.equal(resumeButtonLabel('ready', 3), null);
+  assert.equal(resumeButtonLabel('capturing', 0), null);
+  assert.equal(resumeButtonLabel('capturing', 2), '恢复上传（2 张待传）');
+  assert.equal(formatResumeUploadResult(2), '已恢复上传 2 张暂存照片');
+  assert.equal(formatResumeUploadResult(0), '当前没有待上传的暂存照片');
+});
+
 

@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, resumeButtonLabel, formatResumeUploadResult, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -438,10 +438,29 @@ function showQualityReport(){
 }
 function showPhotos(){
   if(!selected)return;const s=selected!,frames=s.frames??[];
-  const root=dialog(`采集照片 · ${frames.length} 张`,`<div class="gallery-toolbar"><span>${s.status==='ready'?'照片已冻结，可开始重建':'按拍摄顺序排列'}</span><div>${s.status==='capturing'?'<button class="button secondary" id="gallery-upload">'+icon('upload')+'添加照片</button>':''}<button class="button secondary" id="resume">${icon('rotate-ccw')}恢复上传</button></div></div><div class="photo-gallery">${frames.map((f,i)=>`<button class="gallery-photo" data-gallery-photo="${i}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}" loading="lazy"><span>${i+1}<small>${f.width} × ${f.height}</small></span></button>`).join('')||'<p class="gallery-empty">还没有照片。关闭后拍摄，或在这里导入。</p>'}</div>`,'gallery-dialog');
+  const root=dialog(`采集照片 · ${frames.length} 张`,`<div class="gallery-toolbar"><span>${s.status==='ready'?'照片已冻结，可开始重建':'按拍摄顺序排列'}</span><div class="gallery-actions">${s.status==='capturing'?'<button class="button secondary" id="gallery-upload">'+icon('upload')+'添加照片</button>':''}</div></div><div class="photo-gallery">${frames.map((f,i)=>`<button class="gallery-photo" data-gallery-photo="${i}"><img src="${thumb(s,f)}" alt="采集照片 ${i+1}" loading="lazy"><span>${i+1}<small>${f.width} × ${f.height}</small></span></button>`).join('')||'<p class="gallery-empty">还没有照片。关闭后拍摄，或在这里导入。</p>'}</div>`,'gallery-dialog');
+  const dialogEl=root.querySelector<HTMLDialogElement>('dialog')!;
+  const actionsEl=root.querySelector<HTMLElement>('.gallery-actions');
   root.querySelector('#gallery-upload')?.addEventListener('click',pickFiles);
-  root.querySelector('#resume')!.addEventListener('click',()=>void action(async()=>{await flushPending(s.id);await reloadSelected();toast('待上传照片已处理');}));
   root.querySelectorAll<HTMLElement>('[data-gallery-photo]').forEach(button=>button.onclick=()=>showPhoto(Number(button.dataset.galleryPhoto)));
+  if(s.status==='capturing'&&actionsEl){
+    void pending(s.id).then(queued=>{
+      if(!dialogEl.isConnected||!dialogEl.open||root.querySelector('#resume'))return;
+      const text=resumeButtonLabel(s.status,queued.length);
+      if(!text)return;
+      const resumeButton=document.createElement('button');
+      resumeButton.className='button secondary';
+      resumeButton.id='resume';
+      resumeButton.innerHTML=`${icon('rotate-ccw')}${esc(text)}`;
+      resumeButton.addEventListener('click',()=>void action(async()=>{
+        const uploaded=await flushPending(s.id);
+        await reloadSelected();
+        toast(formatResumeUploadResult(uploaded));
+      }));
+      actionsEl.append(resumeButton);
+      createIcons({icons});
+    }).catch(()=>{});
+  }
 }
 function showPhoto(index:number,returnToReport?:()=>void){
   if(!selected)return;
@@ -569,9 +588,12 @@ async function uploadFrame(frame:PendingFrame){
   await acknowledge(frame.key);
 }
 async function flushPending(sid:string){
+  const items=await pending(sid);
+  if(!items.length)return 0;
   const queue=new UploadPipeline(uploadFrame,3,3);
-  try{for(const frame of await pending(sid))await queue.submit(frame);}
+  try{for(const frame of items)await queue.submit(frame);}
   finally{await queue.finish();}
+  return items.length;
 }
 async function uploadFiles(files:File[]){
   if(!files.length||!selected||busy)return;const sid=selected.id;const beforeCount=selected.frames?.length??0;
