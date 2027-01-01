@@ -28,6 +28,7 @@ REPROJECTION_OUTLIER_RATIO = 1.3
 MIN_REPROJECTION_OBSERVATIONS = 12
 SHARED_OPENCV_MIN_IMAGES = 48
 DENSE_MPS_MATCH_MIN_IMAGES = 48
+DENSE_MPS_MATCH_MIN_DESCRIPTORS = 48_000
 DENSE_MPS_MATCH_TOP_K = 36
 DENSE_MPS_MATCH_CANDIDATES = 4
 
@@ -237,12 +238,28 @@ def _apply_guided_from_cache(
     return len(passed_pairs)
 
 
+def _has_sufficient_descriptors(
+    database: Path, min_descriptors: int = DENSE_MPS_MATCH_MIN_DESCRIPTORS
+) -> bool:
+    """Avoid PyTorch MPS startup overhead when total SIFT features are small enough for CPU."""
+    if not database.is_file():
+        return True
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT COALESCE(SUM(rows), 0) FROM descriptors").fetchone()
+    except sqlite3.Error:
+        return True
+    return int(row[0] if row else 0) >= min_descriptors
+
+
 def _match_dense_mps_vlad(
     database: Path,
     *,
     top_k: int = DENSE_MPS_MATCH_TOP_K,
     k_cand: int = DENSE_MPS_MATCH_CANDIDATES,
 ) -> dict | None:
+    if not _has_sufficient_descriptors(database):
+        return None
     import pycolmap
 
     pairs1 = database.parent / "mps-pairs-initial.txt"

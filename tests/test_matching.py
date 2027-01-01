@@ -319,3 +319,31 @@ def test_apply_guided_from_cache_filters_against_fundamental_matrix(monkeypatch,
     written = fake_db.written[(1, 2)]
     assert len(written) == n_pts - 1
     assert (0, 0) not in {(int(a), int(b)) for a, b in written}
+
+
+def test_dense_mps_descriptor_budget_skips_sparse_feature_databases(tmp_path):
+    import sqlite3
+    from webscan.reconstruction import _has_sufficient_descriptors, _match_dense_mps_vlad
+
+    low_db = tmp_path / "low.db"
+    con = sqlite3.connect(low_db)
+    con.execute("CREATE TABLE descriptors (image_id INTEGER PRIMARY KEY, rows INTEGER, cols INTEGER, data BLOB)")
+    con.executemany(
+        "INSERT INTO descriptors VALUES (?, ?, 128, zeroblob(1))",
+        [(i, 240) for i in range(1, 97)],
+    )
+    con.commit()
+    con.close()
+    assert _has_sufficient_descriptors(low_db) is False
+    assert _match_dense_mps_vlad(low_db) is None
+
+    dense_db = tmp_path / "dense.db"
+    con = sqlite3.connect(dense_db)
+    con.execute("CREATE TABLE descriptors (image_id INTEGER PRIMARY KEY, rows INTEGER, cols INTEGER, data BLOB)")
+    con.executemany(
+        "INSERT INTO descriptors VALUES (?, ?, 128, zeroblob(1))",
+        [(i, 1800) for i in range(1, 97)],
+    )
+    con.commit()
+    con.close()
+    assert _has_sufficient_descriptors(dense_db) is True

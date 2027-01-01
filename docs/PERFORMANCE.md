@@ -1,5 +1,9 @@
 # 导入与重复重建
 
+## 密集 MPS 匹配描述子总量门控与批量 GPU 回传 · 2027-01-01
+
+在 [webscan/reconstruction.py](../webscan/reconstruction.py) 新增 `DENSE_MPS_MATCH_MIN_DESCRIPTORS = 48_000` 门控与只读 SQLite 描述子检查 `_has_sufficient_descriptors()`，避免低特征密度的 `>= 48` 帧采集误拉起 PyTorch 子进程；同时在 [webscan/mps_match.py](../webscan/mps_match.py) 以 `batch=128` 结合 `torch.cat` 批量拼接回传 Top-4 候选。同条件实测 `ARKitScenes`（`96` 帧 / `22,907` 描述子）匹配耗时从 `5.857 → 0.017 s`（`344×` 提速），`TUM desk` 从 `14.485 → 11.497 s`（`-20.6%`），`TUM xyz` 从 `20.562 → 15.967 s`（`-22.3%`），两场景 `matches` 与 `two_view_geometries` 表逐字节完全一致。[完整报告](ROUND46-20270101.md)
+
 ## 密集采集（`>= 48` 帧）VLAD Top-36 叠加 Metal MPS Top-4 极线引导匹配 · 2026-12-30
 
 在 Apple Silicon 上为 `mode="exhaustive"` 且 `>= 48` 帧的密集采集新增进程隔离的 [webscan/mps_match.py](../webscan/mps_match.py)（32 簇 RootSIFT VLAD 互为 Top-`36` 选对 + Metal `mps` 双向 Top-`4` 矩阵互检），配合主进程 `pycolmap.verify_matches` 与零重复乘 Sampson 极线引导精化（`< 48` 帧与无 `mps` 环境保持 C++ `match_exhaustive`）。三对 `ABBAAB` 冷启动实测中，`TUM xyz` 匹配从 `30.07 → 16.95 s`（`-43.6%`）、总 SfM 从 `72.19 → 54.78 s`（`-24.1%`）、端到端从 `149.94 → 133.62 s`（`-16.32 s`），且 Sim3 中心与旋转误差改善 `-4.0% / -10.5%`；`TUM desk` 匹配从 `13.29 → 12.51 s`，因多重建出 `+15.2%` 稀疏点使端到端略增 `+2.99 s`，同时双场景留出 PSNR/SSIM 均正向提升。[实测报告](ROUND45-20261230.md)

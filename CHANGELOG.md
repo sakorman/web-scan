@@ -2,6 +2,15 @@
 
 按日期倒序记录每轮改动、验证结果和已知限制。未采用的实验也保留结论，详细配置、截图与测量数据链接到对应报告。历史条目依据提交和当时的测试记录补录，不补造没有测过的结果。
 
+## 2027-01-01
+
+### 第 46 轮密集 MPS 匹配描述子总量门控与批量 GPU 回传优化
+
+- **问题**：第 45 轮 [`21f1013`](https://github.com/sakorman/web-scan/commit/21f1013) 仅按图像数 `>= 48` 启用 PyTorch MPS 子进程，使低特征密度序列（如 96 帧 `256×192` `ARKitScenes 47333462`，共 `22,907` 个描述子）从 `0.017 s` C++ 穷举退化为 `5.86 s`；同时 `webscan/mps_match.py` 对通过初筛的每对图分别执行 `4` 次 `.cpu().numpy()` 同步回传，额外耗费 `1.36 s`。
+- **方案**：在 [webscan/reconstruction.py](webscan/reconstruction.py) 新增 `DENSE_MPS_MATCH_MIN_DESCRIPTORS = 48_000` 门控与 `_has_sufficient_descriptors()`，低于门槛保留 C++ `match_exhaustive`；在 [webscan/mps_match.py](webscan/mps_match.py) 将匹配批尺寸调为 `128` 并改为单批 `torch.cat` 拼接回传 Top-4 候选矩阵，与原输出保持逐字节完全等价。
+- **实测结果**：同条件连测两次 `match_images(image_count=96)`，`ARKitScenes` 从 `5.857 → 0.017 s`（提速 `344×`）；`TUM desk` 从 `14.485 → 11.497 s`（`-20.6%`，快于 C++ `13.29 s`）；`TUM xyz` 从 `20.562 → 15.967 s`（`-22.3%`），且两场景 `matches` 与 `two_view_geometries` 逐行二进制 `matches_exact=True, tvg_exact=True`（下游建图及第 45 轮 `ABBAAB` 画质零改变）。[完整实测](docs/ROUND46-20270101.md)
+- **回归验证**：`tests/test_matching.py` 新增描述子门槛单测，`pytest tests/ -q` `414 passed, 1 skipped`、`npm run test:web` `26/26`、`npm run build` 通过（`1.24 s`）。
+
 ## 2026-12-30
 
 ### 第 45 轮密集场景离线 VLAD Top-36 与 Metal MPS Top-4 极线引导匹配

@@ -153,7 +153,7 @@ def run_mps_matching(
     saved_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
     matches: dict[tuple[int, int], np.ndarray] = {}
 
-    batch = 64
+    batch = 128
     for start in range(0, len(pairs), batch):
         sub = pairs[start : start + batch]
         buf_gpu: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None] = []
@@ -204,8 +204,16 @@ def run_mps_matching(
                 idx1_list.append(sel1)
                 idx2_list.append(cand2[sel1])
                 pair_col.append(torch.full((sel1.numel(),), k, dtype=torch.int32, device=device))
-            buf_gpu.append((rv, ri.to(torch.uint16), cv, ci.to(torch.uint16)))
+            buf_gpu.append(
+                (
+                    rv,
+                    ri.to(torch.uint16),
+                    cv.T.contiguous(),
+                    ci.T.to(torch.uint16).contiguous(),
+                )
+            )
 
+        keep: list[int] = []
         if idx1_list:
             packed = (
                 torch.stack(
@@ -225,17 +233,31 @@ def run_mps_matching(
                 starts = np.concatenate(([0], cuts))
                 ends = np.concatenate((cuts, [len(packed)]))
                 for s_idx, e_idx in zip(starts, ends):
-                    matches[sub[int(p_ids[s_idx])]] = packed[s_idx:e_idx, 1:].astype(np.uint32)
+                    sub_idx = int(p_ids[s_idx])
+                    pair_matches = packed[s_idx:e_idx, 1:].astype(np.uint32)
+                    matches[sub[sub_idx]] = pair_matches
+                    if len(pair_matches) >= MIN_RAW_MATCHES and buf_gpu[sub_idx] is not None:
+                        keep.append(sub_idx)
 
-        for pair, buf in zip(sub, buf_gpu):
-            if buf is not None and pair in matches and len(matches[pair]) >= MIN_RAW_MATCHES:
-                rv, ri, cv, ci = buf
-                saved_cache[pair] = (
-                    rv.cpu().numpy(),
-                    ri.cpu().numpy(),
-                    cv.cpu().numpy(),
-                    ci.cpu().numpy(),
+        if keep:
+            rv_cat = torch.cat([buf_gpu[idx][0] for idx in keep], dim=0).cpu().numpy()
+            ri_cat = torch.cat([buf_gpu[idx][1] for idx in keep], dim=0).cpu().numpy()
+            cv_cat = torch.cat([buf_gpu[idx][2] for idx in keep], dim=0).cpu().numpy()
+            ci_cat = torch.cat([buf_gpu[idx][3] for idx in keep], dim=0).cpu().numpy()
+            off_r = 0
+            off_c = 0
+            for idx in keep:
+                a, b = sub[idx]
+                nr = len(descs[a])
+                nc = len(descs[b])
+                saved_cache[(a, b)] = (
+                    rv_cat[off_r : off_r + nr],
+                    ri_cat[off_r : off_r + nr],
+                    cv_cat[off_c : off_c + nc].T,
+                    ci_cat[off_c : off_c + nc].T,
                 )
+                off_r += nr
+                off_c += nc
     torch.mps.synchronize()
 
     valid_pairs = [(a, b) for (a, b), m in matches.items() if len(m) >= MIN_RAW_MATCHES]

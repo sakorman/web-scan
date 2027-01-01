@@ -1,5 +1,9 @@
 # 测试记录
 
+## 密集 MPS 匹配描述子总量门控与批量 GPU 回传 · 2027-01-01
+
+在 `tests/test_matching.py` 新增 `test_dense_mps_descriptor_budget_skips_sparse_feature_databases` 覆盖 `<48,000` 描述子跳过与 `>=48,000` 放行，逐行二进制核对 `TUM desk` 与 `TUM xyz` 的 `matches` / `two_view_geometries` 表均为 `exact=True`。完整运行 `pytest tests/ -q`（`414 passed, 1 skipped`）、`npm run test:web`（`26/26`）与 `npm run build`（`1.24 s`）全部通过。[实测报告](ROUND46-20270101.md)
+
 ## 单相机 `auto` 自动共享 `RADIAL` 内参回归与端到端验收 · 2026-12-24
 
 在 `tests/test_camera_fallback.py` 新增 `camera_exif_identity()`、`resolve_camera_mode()`（覆盖单段视频、相机连拍、单机样本、一致/冲突 EXIF、缺 EXIF、混尺寸与回退逻辑）、`estimate_scene()` 单相机直通与 `<90%` 自动回退及 `TestClient` 端到端清单解析测试。隔离端口 `8791` 实测 `eth3d-pipes` 默认 `camera_mode="auto"` `1024px / 6,000 步` 融合重建：`98.4 s` 完成 `14/14`（`RADIAL`，重投影 `0.5819 px`、`69,709` 高斯），无头 Chrome 核对 `1280×720` / `390×844` 页面、质量报告展示与 `0` 运行时异常。[实测报告](ROUND29-SINGLE-RADIAL-20261224.md)
