@@ -7,7 +7,7 @@ import sys
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 from webscan import api
 from webscan.api import create_app
@@ -200,3 +200,69 @@ with pycolmap.Database.open(root/'database.db') as db:
     fallback = next(c for c in cameras if not c["prior"])
     assert prior["focal"] == pytest.approx(20 / 43.27 * math.hypot(128, 96))
     assert fallback["focal"] == pytest.approx(1.2 * 128)
+
+
+def test_upload_transparent_png_composites_onto_uniform_background_and_deduplicates(tmp_path):
+    with TestClient(create_app(tmp_path, run_worker=False)) as client:
+        sid = client.post("/api/sessions", json={}).json()["id"]
+        saved_images = []
+        responses = []
+        for name, background in [("red", (255, 0, 0, 0)), ("blue", (0, 0, 255, 0))]:
+            image = Image.new("RGBA", (256, 256), background)
+            ImageDraw.Draw(image).ellipse((64, 64, 192, 192), fill=(255, 220, 0, 255))
+            raw = io.BytesIO()
+            image.save(raw, "PNG")
+            res = client.post(
+                f"/api/sessions/{sid}/frames",
+                files={"file": (f"cutout-{name}.png", raw.getvalue(), "image/png")},
+            )
+            assert res.status_code == 200
+            payload = res.json()
+            responses.append(payload)
+            saved = client.get(f"/api/sessions/{sid}/frames/{payload['id']}").content
+            saved_images.append(Image.open(io.BytesIO(saved)))
+
+        assert responses[0]["duplicate"] is False
+        assert responses[1]["duplicate"] is True
+        assert responses[1]["id"] == responses[0]["id"]
+        assert saved_images[0].getpixel((0, 0)) == (255, 255, 255)
+        assert saved_images[1].getpixel((0, 0)) == (255, 255, 255)
+        assert np.array_equal(np.asarray(saved_images[0]), np.asarray(saved_images[1]))
+
+
+def test_upload_semi_transparent_edges_and_palette_transparency_composite_smoothly(tmp_path):
+    # Semi-transparent foreground (alpha=128) over hidden red vs blue transparent pixels.
+    with TestClient(create_app(tmp_path, run_worker=False)) as client:
+        sid = client.post("/api/sessions", json={}).json()["id"]
+        ids = []
+        for hidden_bg in [(255, 0, 0, 0), (0, 0, 255, 0)]:
+            im = Image.new("RGBA", (128, 128), hidden_bg)
+            ImageDraw.Draw(im).rectangle((32, 32, 96, 96), fill=(0, 0, 0, 128))
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            res = client.post(
+                f"/api/sessions/{sid}/frames",
+                files={"file": ("semi.png", buf.getvalue(), "image/png")},
+            ).json()
+            ids.append(res)
+        assert ids[0]["duplicate"] is False
+        assert ids[1]["duplicate"] is True
+        saved = Image.open(io.BytesIO(client.get(f"/api/sessions/{sid}/frames/{ids[0]['id']}").content))
+        # Background (alpha=0) -> white; semi-transparent black (alpha=128) -> mid-gray (~127)
+        assert saved.getpixel((8, 8)) == (255, 255, 255)
+        center = saved.getpixel((64, 64))
+        assert all(120 <= ch <= 135 for ch in center)
+
+        # Palette PNG with transparency index
+        pal = Image.new("P", (64, 64), 0)
+        pal.putpalette([255, 0, 0, 0, 128, 255] + [0] * (254 * 3))
+        ImageDraw.Draw(pal).rectangle((16, 16, 48, 48), fill=1)
+        pal_buf = io.BytesIO()
+        pal.save(pal_buf, "PNG", transparency=0)
+        pal_res = client.post(
+            f"/api/sessions/{sid}/frames",
+            files={"file": ("indexed.png", pal_buf.getvalue(), "image/png")},
+        ).json()
+        pal_out = Image.open(io.BytesIO(client.get(f"/api/sessions/{sid}/frames/{pal_res['id']}").content))
+        assert pal_out.getpixel((4, 4)) == (255, 255, 255)
+        assert pal_out.getpixel((32, 32))[2] > 240
