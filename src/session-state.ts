@@ -230,3 +230,33 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+/** Format the active model summary shown under the download dialog title. */
+export function formatDownloadVersionSummary(job: {
+  id: string;
+  updated?: number | null;
+  config?: { steps?: number; resolution?: number } | null;
+  report?: { gaussians?: number | null } | null;
+}): string {
+  const parts: string[] = [];
+  const steps = job.config?.steps;
+  const resolution = job.config?.resolution;
+  if (
+    typeof steps === 'number' &&
+    Number.isFinite(steps) &&
+    typeof resolution === 'number' &&
+    Number.isFinite(resolution)
+  ) {
+    parts.push(`${steps.toLocaleString('zh-CN')} 步 · ${resolution.toLocaleString('zh-CN')} 像素`);
+  }
+  const gaussians = job.report?.gaussians;
+  if (typeof gaussians === 'number' && Number.isFinite(gaussians)) {
+    parts.push(`${gaussians.toLocaleString('zh-CN')} 个高斯`);
+  }
+  if (typeof job.updated === 'number' && Number.isFinite(job.updated) && job.updated > 0) {
+    parts.push(new Date(job.updated * 1000).toLocaleString('zh-CN'));
+  } else {
+    parts.push(`版本 ${job.id.slice(0, 8)}`);
+  }
+  return parts.join(' · ');
+}
