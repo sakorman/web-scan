@@ -230,3 +230,18 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+/** Return the gallery resume-upload button label only when capturing with queued local frames. */
+export function resumeButtonLabel(sessionStatus: string | undefined, pendingCount: number): string | null {
+  if (sessionStatus !== 'capturing' || pendingCount <= 0) {
+    return null;
+  }
+  return `恢复上传（${pendingCount} 张待传）`;
+}
+
+/** Format user-facing status feedback after flushing queued local frames. */
+export function formatResumeUploadResult(uploadedCount: number): string {
+  return uploadedCount > 0
+    ? `已恢复上传 ${uploadedCount} 张暂存照片`
+    : '当前没有待上传的暂存照片';
+}
