@@ -262,3 +262,114 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_duplicate_session_preserves_original_photos_for_supplement_after_failure(client):
+    sid = prepared(client)
+    first_job = client.post("/api/jobs", json={"session_id": sid, "backend": "reference"}).json()["id"]
+    store = client.app.state.store
+    assert store.claim_next_job() == first_job
+    store.update(
+        first_job,
+        stage="failed",
+        progress=0,
+        message="仅 5/12 张照片成功定位；请补拍相邻视角。",
+        status="failed",
+    )
+
+    # Original session remains frozen and keeps its failed job record.
+    assert (
+        client.post(
+            f"/api/sessions/{sid}/frames",
+            files={"file": ("extra.jpg", photo("magenta"), "image/jpeg")},
+        ).status_code
+        == 409
+    )
+
+    cloned_res = client.post(f"/api/sessions/{sid}/duplicate")
+    assert cloned_res.status_code == 201
+    cloned = cloned_res.json()
+    assert cloned["id"] != sid
+    assert cloned["status"] == "capturing"
+    assert cloned["kind"] == "photos"
+    assert cloned["name"].endswith("· 补拍")
+    assert len(cloned["frames"]) == 12
+    assert not (store.session_dir(cloned["id"]) / "manifest.json").exists()
+
+    # Duplicate upload is still deduplicated; a new 13th photo is accepted and persists on reload.
+    dup = client.post(
+        f"/api/sessions/{cloned['id']}/frames",
+        files={"file": ("dup.jpg", photo((0, 50, 200)), "image/jpeg")},
+    )
+    assert dup.status_code == 200 and dup.json()["duplicate"] is True
+
+    added = client.post(
+        f"/api/sessions/{cloned['id']}/frames",
+        files={"file": ("extra.jpg", photo("magenta"), "image/jpeg")},
+    )
+    assert added.status_code == 200 and added.json()["duplicate"] is False
+
+    reloaded = client.get(f"/api/sessions/{cloned['id']}").json()
+    assert len(reloaded["frames"]) == 13
+    assert client.post(f"/api/sessions/{cloned['id']}/finalize").status_code == 200
+    assert client.post("/api/jobs", json={"session_id": cloned["id"], "backend": "reference"}).status_code == 201
+
+    # Original failed session still retains its 12 frames and failure message.
+    original = client.get(f"/api/sessions/{sid}").json()
+    assert len(original["frames"]) == 12
+    assert original["jobs"][0]["message"] == "仅 5/12 张照片成功定位；请补拍相邻视角。"
+
+    # Fixture sessions and deleted sessions cannot be duplicated as photo captures.
+    fixture_sid = client.post("/api/fixtures").json()["id"]
+    assert client.post(f"/api/sessions/{fixture_sid}/duplicate").status_code == 409
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    assert client.post(f"/api/sessions/{sid}/duplicate").status_code == 404
+
+
+def test_worker_preserves_sfm_localization_count_failure_message(client, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    from webscan import sfm as sfm_mod
+    from webscan.worker import run
+
+    sid = prepared(client)
+    jid = client.post("/api/jobs", json={"session_id": sid, "backend": "reference"}).json()["id"]
+    store = client.app.state.store
+
+    def fake_estimate(*args, **kwargs):
+        raise RuntimeError("仅 5/12 张照片成功定位；请补拍相邻视角。")
+
+    monkeypatch.setattr(sfm_mod, "estimate_scene", fake_estimate)
+
+    def fake_subprocess_run(cmd, **kwargs):
+        work_idx = cmd.index("--work") + 1
+        data_idx = cmd.index("--data") + 1
+        job_idx = cmd.index("--job") + 1
+        sfm_work = Path(cmd[work_idx])
+        sfm_work.mkdir(parents=True, exist_ok=True)
+        try:
+            monkeypatch.setattr(
+                "sys.argv",
+                [
+                    "webscan.sfm",
+                    "--images",
+                    cmd[cmd.index("--images") + 1],
+                    "--work",
+                    str(sfm_work),
+                    "--data",
+                    cmd[data_idx],
+                    "--job",
+                    cmd[job_idx],
+                ],
+            )
+            sfm_mod.main()
+            return subprocess.CompletedProcess(cmd, 0)
+        except RuntimeError:
+            return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr("subprocess.run", fake_subprocess_run)
+    with pytest.raises(RuntimeError, match="仅 5/12 张照片成功定位"):
+        run(store.root, jid)
+    failed = client.get(f"/api/jobs/{jid}").json()
+    assert failed["status"] == "failed"
+    assert failed["message"] == "仅 5/12 张照片成功定位；请补拍相邻视角。"

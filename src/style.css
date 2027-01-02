@@ -420,7 +420,7 @@ select, input { width: 100%; display: block; border: 1px solid #314461; backgrou
 .capture-task-label { font-size: 11px; color: #9cbbea; }
 .capture-callout { border: 1px solid #2b3a51; border-radius: 10px; background: #101925; padding: 24px 20px; text-align: center; flex-shrink: 0; }
 .capture-callout>p { color: #98a8be; font-size: 12px; line-height: 1.8; }
-.capture-entry-actions { display: flex; align-items: center; justify-content: center; gap: 11px; margin-top: 19px; }
+.capture-entry-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 11px; margin-top: 19px; }
 .capture-entry-actions .button { border-radius: 8px; padding: 11px 17px; min-height: 43px; font-size: 12px; }
 .capture-entry-actions .button.secondary { background: #182232; }
 .capture-import-progress { font-size: 11px; color: #9fc4fc; margin-top: 13px; }
