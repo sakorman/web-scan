@@ -230,3 +230,20 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+/** Choose a non-disabled focus target in the library view after pagination re-renders. */
+export function paginationFocusTarget(
+  buttonId: string,
+  page: number,
+  totalPages: number,
+): string | null {
+  if (buttonId === 'previous-page') {
+    if (page > 0) return 'previous-page';
+    return totalPages > 1 ? 'next-page' : null;
+  }
+  if (buttonId === 'next-page') {
+    if (page < totalPages - 1) return 'next-page';
+    return totalPages > 1 ? 'previous-page' : null;
+  }
+  return buttonId || null;
+}
