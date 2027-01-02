@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, photoDialogArrowStep } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -208,4 +208,20 @@ test('formatAutoSharedCameraNote displays solved camera model including OPENCV f
     '',
   );
 });
+
+test('photoDialogArrowStep maps ArrowLeft/ArrowRight in fit view and yields to form inputs or horizontal panning', () => {
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight' }), 1);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowLeft' }), -1);
+  assert.equal(photoDialogArrowStep({ key: 'Escape' }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', altKey: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', ctrlKey: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', metaKey: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', shiftKey: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', defaultPrevented: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', isComposing: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', editableTarget: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowLeft', actualSize: true, canPanHorizontally: true }), 0);
+  assert.equal(photoDialogArrowStep({ key: 'ArrowRight', actualSize: true, canPanHorizontally: false }), 1);
+});
+
 

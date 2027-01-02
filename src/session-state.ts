@@ -230,3 +230,37 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export type PhotoDialogKeyOptions = {
+  key: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  editableTarget?: boolean;
+  actualSize?: boolean;
+  canPanHorizontally?: boolean;
+};
+
+/** Map ArrowLeft/ArrowRight in the photo lightbox to -1/1 unless reserved for form input or panning. */
+export function photoDialogArrowStep(options: PhotoDialogKeyOptions): -1 | 1 | 0 {
+  if (
+    options.defaultPrevented
+    || options.isComposing
+    || options.altKey
+    || options.ctrlKey
+    || options.metaKey
+    || options.shiftKey
+    || options.editableTarget
+  ) {
+    return 0;
+  }
+  if (options.actualSize && options.canPanHorizontally) {
+    return 0;
+  }
+  if (options.key === 'ArrowLeft') return -1;
+  if (options.key === 'ArrowRight') return 1;
+  return 0;
+}
