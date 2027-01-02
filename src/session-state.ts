@@ -230,3 +230,11 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export function formatDeletedProjectMeta(frameCount: number, dateText: string, gaussians?: unknown): string {
+  const parts = [`${frameCount} 张照片`, dateText];
+  if (typeof gaussians === 'number' && Number.isFinite(gaussians)) {
+    parts.push(`${gaussians.toLocaleString('zh-CN')} 个高斯`);
+  }
+  return parts.join(' · ');
+}

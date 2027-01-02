@@ -200,8 +200,35 @@ def test_remove_preserves_files_and_can_be_restored(client):
     assert sid not in [s["id"] for s in client.get("/api/sessions").json()]
     assert client.get(f"/api/sessions/{sid}").status_code == 404
     assert client.post(f"/api/sessions/{sid}/finalize").status_code == 404
+    deleted = client.get("/api/sessions/deleted").json()
+    assert [s["id"] for s in deleted] == [sid]
+    assert deleted[0]["frame_count"] == 12
     assert client.post(f"/api/sessions/{sid}/restore").json()["status"] == "ready"
+    assert client.get("/api/sessions/deleted").json() == []
     assert client.get(f"/api/sessions/{sid}/frames/{first}").content == expected
+
+
+def test_deleted_capturing_session_lists_by_name_and_restores_for_continued_capture(client):
+    active_sid = client.post("/api/sessions", json={"name": "保留中的项目"}).json()["id"]
+    sid = client.post("/api/sessions", json={"name": "误删的单张采集"}).json()["id"]
+    upload = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("single.jpg", photo("crimson"), "image/jpeg")},
+    ).json()
+    expected = client.get(f"/api/sessions/{sid}/frames/{upload['id']}").content
+
+    assert client.delete(f"/api/sessions/{sid}").json() == {"deleted": True, "files_preserved": True}
+    deleted = client.get("/api/sessions/deleted").json()
+    assert [(s["id"], s["name"], s["frame_count"]) for s in deleted] == [
+        (sid, "误删的单张采集", 1)
+    ]
+    assert active_sid not in [s["id"] for s in deleted]
+
+    restored = client.post(f"/api/sessions/{sid}/restore").json()
+    assert restored["status"] == "capturing"
+    assert [f["id"] for f in restored["frames"]] == [upload["id"]]
+    assert client.get(f"/api/sessions/{sid}/frames/{upload['id']}").content == expected
+    assert client.get("/api/sessions/deleted").json() == []
 
 
 def test_remove_rejects_active_reconstruction(client):
