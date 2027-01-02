@@ -230,3 +230,8 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+/** Return an omission notice only when the returned job log tail was truncated. */
+export function formatJobLogNotice(truncated?: boolean): string {
+  return truncated ? '前文已省略 · 仅显示末尾部分日志（已按完整行对齐）' : '';
+}
