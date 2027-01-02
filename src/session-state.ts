@@ -230,3 +230,26 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export const ACTIVE_POLL_INTERVAL_MS = 1500;
+export const IDLE_POLL_INTERVAL_MS = 20000;
+
+export function hasActiveSessionJob<T extends { status?: string }>(
+  sessions: ReadonlyArray<{ job?: T | null; jobs?: ReadonlyArray<T> | null }>,
+): boolean {
+  const isActive = (job: { status?: string } | null | undefined) =>
+    !!job && (job.status === 'queued' || job.status === 'running');
+  return sessions.some((session) => isActive(session.job) || (session.jobs?.some(isActive) ?? false));
+}
+
+export function nextPollDelayMs(options: {
+  hidden: boolean;
+  hasActiveTarget: boolean;
+  hasActiveSessionJob: boolean;
+}): number | null {
+  if (options.hidden) return null;
+  if (options.hasActiveTarget || options.hasActiveSessionJob) {
+    return ACTIVE_POLL_INTERVAL_MS;
+  }
+  return IDLE_POLL_INTERVAL_MS;
+}
