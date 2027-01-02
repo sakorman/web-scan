@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .store import Store, uid
 from .frame_order import ordered_frames
-from .image_metadata import camera_exif_identity, focal_length_exif
+from .image_metadata import camera_exif_identity, convert_to_srgb, focal_length_exif
 from .samples import SAMPLES, prepared_photos, sample_info
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -86,11 +86,12 @@ def ingest_image(store, sid, raw, metadata):
                     raise ValueError("原始图片超过 4800 万像素")
                 focal_exif = focal_length_exif(original)
                 camera_identity = camera_exif_identity(original)
+                icc_profile = original.info.get("icc_profile")
                 image = ImageOps.exif_transpose(original)
                 if original.format == "PNG" and image.mode in ("I;16", "I"):
                     # Map unsigned 16-bit grayscale to the nearest JPEG level.
                     image = image.convert("I").point(lambda value: (value + 128) / 257)
-                image = image.convert("RGB")
+                image = convert_to_srgb(image, icc_profile)
                 normalized_from = image.size
                 image.thumbnail(
                     (NORMALIZED_IMAGE_MAX_DIMENSION, NORMALIZED_IMAGE_MAX_DIMENSION),
