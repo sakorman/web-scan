@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, shouldPatchActiveJobInPlace, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -636,6 +636,27 @@ async function enableSensor(){
   try{const motion=DeviceMotionEvent as typeof DeviceMotionEvent&{requestPermission?:()=>Promise<string>};if(motion.requestPermission&&await motion.requestPermission()!=='granted')throw new Error('未获得传感器权限');window.addEventListener('devicemotion',event=>{sensor={timestamp_ms:performance.now(),acceleration:event.acceleration?{x:event.acceleration.x,y:event.acceleration.y,z:event.acceleration.z}:null,rotationRate:event.rotationRate?{alpha:event.rotationRate.alpha,beta:event.rotationRate.beta,gamma:event.rotationRate.gamma}:null};});sensorEnabled=true;showAdvanced();toast('已开启运动观测记录');}
   catch(error){toast((error as Error).message,true);}
 }
+function patchActiveJobProgress(next:Job):boolean{
+  let patched=false;
+  const pct=Math.round(next.progress*100);
+  const taskLabel=app.querySelector<HTMLElement>('.capture-task-label');
+  if(taskLabel){taskLabel.textContent=`${label(next)} ${pct}%`;patched=true;}
+  const bar=app.querySelector<HTMLElement>('.capture-running .progress-track > span');
+  if(bar){bar.style.width=`${next.progress*100}%`;patched=true;}
+  const msg=app.querySelector<HTMLElement>('.capture-running > p');
+  if(msg){msg.textContent=next.message;patched=true;}
+  const summaryPct=app.querySelector<HTMLElement>('.job-summary .section-label > span');
+  if(summaryPct){summaryPct.textContent=`${pct}%`;patched=true;}
+  const summaryBar=app.querySelector<HTMLElement>('.job-summary .progress-track > span');
+  if(summaryBar){summaryBar.style.width=`${next.progress*100}%`;patched=true;}
+  const summaryMsg=app.querySelector<HTMLElement>('.job-summary .job-message');
+  if(summaryMsg){summaryMsg.textContent=next.message;summaryMsg.title=next.message;summaryMsg.classList.toggle('failure',next.status==='failed');patched=true;}
+  const stageBar=app.querySelector<HTMLElement>('.empty-stage .stage-progress > span');
+  if(stageBar){stageBar.style.width=`${pct}%`;patched=true;}
+  const stageMsg=app.querySelector<HTMLElement>('.empty-stage .stage-prompt > small');
+  if(stageMsg){stageMsg.textContent=next.message;patched=true;}
+  return patched;
+}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&capturing){stopCamera();render();toast('页面进入后台，拍摄已暂停');}});
 setInterval(async()=>{
   if(polling||busy||capturing||document.querySelector('dialog[open]'))return;
@@ -645,7 +666,21 @@ setInterval(async()=>{
     if(target){
       const next:Job=await api(`/jobs/${target.jobId}`),current=()=>selected&&job?{sessionId:selected.id,jobId:job.id}:null;
       if(busy||!matchesJobTarget(target,current()))return;
-      if(next.updated!==job!.updated){const updated:Session[]=await api('/sessions');if(busy||!matchesJobTarget(target,current())||document.querySelector('dialog[open]'))return;job=next;sessions=updated;render();}
+      const prev=job!;
+      if(shouldPatchActiveJobInPlace(prev,next)){
+        job=next;
+        if(selected?.job?.id===next.id)selected={...selected,job:next};
+        sessions=sessions.map(s=>s.job?.id===next.id?{...s,job:next}:s);
+        if(!patchActiveJobProgress(next))render();
+        return;
+      }
+      if(next.updated!==prev.updated||next.status!==prev.status){
+        const updated:Session[]=await api('/sessions');
+        if(busy||!matchesJobTarget(target,current())||document.querySelector('dialog[open]'))return;
+        job=next;sessions=updated;
+        selected=updated.find(s=>s.id===target.sessionId)??selected;
+        render();
+      }
     }else{const updated:Session[]=await api('/sessions');if(!busy&&!selected&&!document.querySelector('dialog[open]')&&JSON.stringify(updated)!==JSON.stringify(sessions)){sessions=updated;render();}}
   }catch{/* Retain the last confirmed state during a connection interruption. */}finally{polling=false;}
 },1500);
