@@ -89,13 +89,20 @@ def test_expected_view_set_and_full_png_decode_are_checked(tmp_path, damage):
         validate_evaluation(scene, tmp_path / "brush", CONFIG, good_log())
 
 
-def test_all_photos_mode_does_not_invent_evaluation(tmp_path):
+@pytest.mark.parametrize(
+    "log_line",
+    [
+        "[time INFO brush_cli] Loaded dataset with 14 training, 0 eval views\n",
+        "[time INFO brush_cli] Loaded dataset with 14 training views\n",
+    ],
+)
+def test_all_photos_mode_does_not_invent_evaluation(tmp_path, log_line):
     scene = fixture_scene(tmp_path)
     report, images = validate_evaluation(
         scene,
         tmp_path / "brush",
         {**CONFIG, "evaluation_mode": "all"},
-        "[time INFO brush_cli] Loaded dataset with 14 training, 0 eval views\n",
+        log_line,
     )
     assert (
         report["evaluation"] is None
