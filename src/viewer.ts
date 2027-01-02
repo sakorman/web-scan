@@ -11,9 +11,69 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.domElement.setAttribute('aria-label','可交互的三维高斯模型，拖动旋转，滚轮缩放');
   const surface=document.createElement('div');surface.className='viewer-surface';surface.append(renderer.domElement);container.append(surface);
+  surface.tabIndex=0;
   const photo=document.createElement('img');photo.className='viewer-reference';photo.alt='当前拍摄视角的去畸变原照片';photo.hidden=true;surface.append(photo);
+  const divider=document.createElement('div');
+  divider.className='viewer-split-divider';
+  divider.setAttribute('role','slider');
+  divider.tabIndex=0;
+  divider.setAttribute('aria-label','拖动对比原照片与模型');
+  divider.setAttribute('aria-valuemin','0');
+  divider.setAttribute('aria-valuemax','100');
+  divider.setAttribute('aria-valuenow','50');
+  divider.setAttribute('aria-valuetext','原片占比 50%');
+  divider.hidden=true;
+  surface.append(divider);
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,1,.01,1000);
-  let ready=false,controlsMoving=false;
+  let ready=false,controlsMoving=false,splitMode=false,splitRatio=50;
+  const applySplit=(pct:number)=>{
+    splitRatio=Math.max(0,Math.min(100,Math.round(pct)));
+    if(splitMode){
+      photo.hidden=false;
+      photo.style.clipPath=`inset(0 calc(100% - ${splitRatio}%) 0 0)`;
+      divider.hidden=false;
+      divider.style.left=`${splitRatio}%`;
+      divider.setAttribute('aria-valuenow',String(splitRatio));
+      divider.setAttribute('aria-valuetext',`原片占比 ${splitRatio}%`);
+    }else{
+      divider.hidden=true;
+      photo.style.clipPath='';
+    }
+  };
+  let draggingDivider=false;
+  const onDividerPointerDown=(e:PointerEvent)=>{
+    e.preventDefault();e.stopPropagation();
+    draggingDivider=true;
+    divider.setPointerCapture(e.pointerId);
+    divider.focus({preventScroll:true});
+  };
+  const onDividerPointerMove=(e:PointerEvent)=>{
+    if(!draggingDivider)return;
+    e.preventDefault();e.stopPropagation();
+    const rect=surface.getBoundingClientRect();
+    if(rect.width>0){
+      applySplit(((e.clientX-rect.left)/rect.width)*100);
+    }
+  };
+  const onDividerPointerUp=(e:PointerEvent)=>{
+    if(draggingDivider){
+      draggingDivider=false;
+      try{divider.releasePointerCapture(e.pointerId);}catch{}
+    }
+  };
+  const onDividerKeyDown=(e:KeyboardEvent)=>{
+    if(e.key==='ArrowLeft'||e.code==='ArrowLeft'||e.key==='ArrowRight'||e.code==='ArrowRight'){
+      e.preventDefault();
+      e.stopPropagation();
+      const delta=(e.key==='ArrowRight'||e.code==='ArrowRight')?5:-5;
+      applySplit(splitRatio+delta);
+    }
+  };
+  divider.addEventListener('pointerdown',onDividerPointerDown);
+  divider.addEventListener('pointermove',onDividerPointerMove);
+  divider.addEventListener('pointerup',onDividerPointerUp);
+  divider.addEventListener('pointercancel',onDividerPointerUp);
+  divider.addEventListener('keydown',onDividerKeyDown);
   const frames=new RenderScheduler(()=>{
     if(!ready||!container.isConnected)return;
     if(controlsMoving)controlsMoving=controls?.update()===true;
@@ -26,17 +86,29 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   const toolbar=document.createElement('div');toolbar.className='viewer-controls';
   toolbar.innerHTML='<button data-mode="orbit">环绕查看</button><button data-mode="walk">室内漫游</button><button data-mode="photo" disabled>拍摄视角</button><button data-mode="reset">重置视角</button>';
   const cameraBar=document.createElement('div');cameraBar.className='viewer-camera-bar';cameraBar.hidden=true;
-  cameraBar.innerHTML='<label>拍摄视角 <select aria-label="选择拍摄视角"></select></label><button class="button secondary" aria-pressed="false">对照原照片</button>';
-  const select=cameraBar.querySelector('select')!,compare=cameraBar.querySelector('button')!;
+  cameraBar.innerHTML='<label>拍摄视角 <select aria-label="选择拍摄视角"></select></label><button class="button secondary" id="viewer-split" aria-pressed="false">分屏对比</button><button class="button secondary" id="viewer-compare" aria-pressed="false">对照原照片</button>';
+  const select=cameraBar.querySelector('select')!,splitBtn=cameraBar.querySelector<HTMLButtonElement>('#viewer-split')!,compare=cameraBar.querySelector<HTMLButtonElement>('#viewer-compare')!;
   const status=document.createElement('div');status.className='viewer-loading';status.textContent='加载完整高斯模型…';status.setAttribute('role','status');
   container.append(toolbar,cameraBar,status);
   let views:PhotoView[]=[],index=0,mode='orbit',disposed=false,mesh:SplatMesh|undefined;
   let controls:{update:()=>boolean|void;dispose:()=>void}|undefined;
   const selected=()=>views[index];
-  const syncVisibility=()=>frames.setPaused(document.hidden||!photo.hidden);
+  const syncVisibility=()=>frames.setPaused(document.hidden||(!splitMode&&!photo.hidden));
   document.addEventListener('visibilitychange',syncVisibility);
   renderer.domElement.addEventListener('webglcontextrestored',frames.invalidate);
   syncVisibility();
+  const onSurfaceKeyDown=(e:KeyboardEvent)=>{
+    if(mode!=='photo')return;
+    if(document.activeElement!==surface&&document.activeElement!==renderer.domElement)return;
+    if(e.key==='ArrowLeft'||e.code==='ArrowLeft'){
+      e.preventDefault();
+      if(index>0){index--;select.value=String(index);change('photo');}
+    }else if(e.key==='ArrowRight'||e.code==='ArrowRight'){
+      e.preventDefault();
+      if(index<views.length-1){index++;select.value=String(index);change('photo');}
+    }
+  };
+  window.addEventListener('keydown',onSurfaceKeyDown);
   const resize=()=>{
     if(disposed)return;
     let width=Math.max(1,container.clientWidth),height=Math.max(1,container.clientHeight);
@@ -50,11 +122,20 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
     if(!selected())return;
     applyPhotoPose(camera,selected());
     photo.src=url.replace('/artifacts/gaussians.ply',`/views/${index}`);
-    photo.hidden=true;compare.textContent='对照原照片';compare.setAttribute('aria-pressed','false');
+    if(splitMode){
+      applySplit(splitRatio);
+    }else{
+      photo.hidden=true;photo.style.clipPath='';divider.hidden=true;
+      compare.textContent='对照原照片';compare.setAttribute('aria-pressed','false');
+    }
   };
   const change=(requested:string)=>{
     mode=requested==='reset'?mode:requested;controls?.dispose();controls=undefined;controlsMoving=false;
-    cameraBar.hidden=mode!=='photo';photo.hidden=true;
+    cameraBar.hidden=mode!=='photo';
+    if(mode!=='photo'){
+      photo.hidden=true;photo.style.clipPath='';divider.hidden=true;splitMode=false;
+      splitBtn.setAttribute('aria-pressed','false');splitBtn.classList.remove('active');
+    }
     if((mode==='photo'||mode==='walk')&&selected()){
       showPhoto();
       if(mode==='walk')controls=walkControls(camera,renderer.domElement,requestControlsFrame);
@@ -69,9 +150,55 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
   };
   toolbar.querySelectorAll<HTMLButtonElement>('button').forEach(button=>button.onclick=()=>change(button.dataset.mode!));
   select.onchange=()=>{index=Number(select.value);change('photo');};
-  compare.onclick=()=>{photo.hidden=!photo.hidden;compare.textContent=photo.hidden?'对照原照片':'返回模型';compare.setAttribute('aria-pressed',String(!photo.hidden));syncVisibility();};
+  splitBtn.onclick=()=>{
+    splitMode=!splitMode;
+    splitBtn.setAttribute('aria-pressed',String(splitMode));
+    splitBtn.classList.toggle('active',splitMode);
+    if(splitMode){
+      applySplit(splitRatio);
+      compare.textContent='返回模型';
+      compare.setAttribute('aria-pressed','true');
+      divider.focus({preventScroll:true});
+    }else{
+      photo.hidden=true;
+      photo.style.clipPath='';
+      divider.hidden=true;
+      compare.textContent='对照原照片';
+      compare.setAttribute('aria-pressed','false');
+    }
+    syncVisibility();
+  };
+  compare.onclick=()=>{
+    if(splitMode){
+      splitMode=false;
+      splitBtn.setAttribute('aria-pressed','false');
+      splitBtn.classList.remove('active');
+      photo.style.clipPath='';
+      photo.hidden=true;
+      divider.hidden=true;
+      compare.textContent='对照原照片';
+      compare.setAttribute('aria-pressed','false');
+    }else{
+      photo.hidden=!photo.hidden;
+      compare.textContent=photo.hidden?'对照原照片':'返回模型';
+      compare.setAttribute('aria-pressed',String(!photo.hidden));
+    }
+    syncVisibility();
+  };
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
-  const cleanup=()=>{if(disposed)return;disposed=true;frames.dispose();document.removeEventListener('visibilitychange',syncVisibility);renderer.domElement.removeEventListener('webglcontextrestored',frames.invalidate);observer.disconnect();controls?.dispose();mesh?.dispose();spark.dispose();renderer.dispose();surface.remove();toolbar.remove();cameraBar.remove();status.remove();};
+  const cleanup=()=>{
+    if(disposed)return;disposed=true;frames.dispose();
+    document.removeEventListener('visibilitychange',syncVisibility);
+    renderer.domElement.removeEventListener('webglcontextrestored',frames.invalidate);
+    window.removeEventListener('keydown',onSurfaceKeyDown);
+    divider.removeEventListener('pointerdown',onDividerPointerDown);
+    divider.removeEventListener('pointermove',onDividerPointerMove);
+    divider.removeEventListener('pointerup',onDividerPointerUp);
+    divider.removeEventListener('pointercancel',onDividerPointerUp);
+    divider.removeEventListener('keydown',onDividerKeyDown);
+    observer.disconnect();controls?.dispose();mesh?.dispose();spark.dispose();renderer.dispose();
+    divider.remove();surface.remove();toolbar.remove();cameraBar.remove();status.remove();
+  };
   try{
     mesh=new SplatMesh({url,enableLod:false,lod:false,extSplats:true});scene.add(mesh);
     const response=await fetch(url.replace('gaussians.ply','cameras.json'));
@@ -108,8 +235,8 @@ export async function mountViewer(container:HTMLElement,url:string,startWalk=fal
         }
       }
       change('photo');
-      if (photo.hidden) compare.click();
-      compare.focus();
+      if (!splitMode) splitBtn.click();
+      divider.focus();
     } : null);
     status.remove();
     frames.invalidate();
