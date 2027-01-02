@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, shouldPatchActiveJobInPlace } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -208,4 +208,16 @@ test('formatAutoSharedCameraNote displays solved camera model including OPENCV f
     '',
   );
 });
+
+test('shouldPatchActiveJobInPlace patches progress updates and forces rerender on status/job changes', () => {
+  const base = { id: 'j1', status: 'running', stage: 'sfm', progress: 0.2, message: '定位中', updated: 100 };
+  assert.equal(shouldPatchActiveJobInPlace(base, { ...base, progress: 0.45, stage: 'train', message: '迭代 500', updated: 101 }), true);
+  assert.equal(shouldPatchActiveJobInPlace(base, base), false);
+  assert.equal(shouldPatchActiveJobInPlace({ ...base, status: 'queued' }, base), false);
+  assert.equal(shouldPatchActiveJobInPlace(base, { ...base, status: 'succeeded', progress: 1, updated: 102 }), false);
+  assert.equal(shouldPatchActiveJobInPlace(base, { ...base, status: 'failed', updated: 102 }), false);
+  assert.equal(shouldPatchActiveJobInPlace(base, { ...base, status: 'cancelled', updated: 102 }), false);
+  assert.equal(shouldPatchActiveJobInPlace(base, { ...base, id: 'j2', updated: 102 }), false);
+});
+
 

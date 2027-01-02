@@ -230,3 +230,28 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export type ActiveJobSnapshot = {
+  id: string;
+  status: string;
+  stage?: string;
+  progress: number;
+  message?: string;
+  updated: number;
+};
+
+/** Return true when a polled update only advances progress, stage, or message on the same active job. */
+export function shouldPatchActiveJobInPlace(
+  previous: ActiveJobSnapshot | null | undefined,
+  next: ActiveJobSnapshot | null | undefined,
+): boolean {
+  if (!previous || !next) return false;
+  if (previous.id !== next.id || previous.status !== next.status) return false;
+  if (next.status !== 'queued' && next.status !== 'running') return false;
+  return (
+    previous.updated !== next.updated
+    || previous.progress !== next.progress
+    || previous.stage !== next.stage
+    || previous.message !== next.message
+  );
+}
