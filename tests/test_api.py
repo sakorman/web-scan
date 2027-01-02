@@ -262,3 +262,58 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_job_log_truncates_on_line_boundary_with_full_download(client):
+    sid = prepared(client)
+    jid = client.post(
+        "/api/jobs", json={"session_id": sid, "backend": "reference"}
+    ).json()["id"]
+
+    # Missing log file reports non-truncated default message.
+    empty_resp = client.get(f"/api/jobs/{jid}/log")
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {
+        "text": "任务尚未开始",
+        "truncated": False,
+        "full_url": None,
+    }
+    assert client.get(f"/api/jobs/{jid}/log/full").status_code == 404
+
+    job_dir = client.app.state.store.job_dir(jid)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    log_file = job_dir / "worker.log"
+
+    # Short log is returned untruncated with truncated=False.
+    short_text = "I20270101 09:00:00.000000 start\nI20270101 09:00:01.000000 done\n"
+    log_file.write_text(short_text, encoding="utf-8")
+    short_resp = client.get(f"/api/jobs/{jid}/log").json()
+    assert short_resp == {"text": short_text, "truncated": False, "full_url": None}
+
+    # Long log exceeding 16,000 chars aligns the first line to a complete line boundary.
+    lines = [
+        f"I20270101 09:00:{i % 60:02d}.{i:06d} 12345 colmap.cc:88] line {i:04d} {'x' * 40}"
+        for i in range(260)
+    ]
+    raw_log = "\n".join(lines) + "\nE20270101 09:05:00.000000 mapper.cc:12] failed\n"
+    log_file.write_text(raw_log, encoding="utf-8")
+
+    trunc_resp = client.get(f"/api/jobs/{jid}/log").json()
+    assert trunc_resp["truncated"] is True
+    assert trunc_resp["full_url"] == f"/api/jobs/{jid}/log/full"
+    first_line = trunc_resp["text"].splitlines()[0]
+    assert first_line.startswith("I20270101 "), first_line
+    assert first_line in lines
+    assert trunc_resp["text"].endswith("mapper.cc:12] failed\n")
+
+    full_resp = client.get(trunc_resp["full_url"])
+    assert full_resp.status_code == 200
+    assert full_resp.text == raw_log
+
+    # Single unbroken line longer than 16,000 chars still falls back without returning empty text.
+    one_long_line = "A" * 17000 + "\n"
+    log_file.write_text(one_long_line, encoding="utf-8")
+    unbroken_resp = client.get(f"/api/jobs/{jid}/log").json()
+    assert unbroken_resp["truncated"] is True
+    assert len(unbroken_resp["text"]) == 16000
+

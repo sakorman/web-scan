@@ -165,6 +165,18 @@ def ingest_image(store, sid, raw, metadata):
     return {"id": fid, "duplicate": False, "width": width, "height": height}
 
 
+def tail_job_log(content: str, limit: int = 16000) -> tuple[str, bool]:
+    """Return trailing job log aligned to a full line boundary and truncation flag."""
+    if len(content) <= limit:
+        return content, False
+    start = len(content) - limit
+    if content[start - 1] != "\n":
+        newline = content.find("\n", start)
+        if newline != -1 and newline + 1 < len(content):
+            return content[newline + 1 :], True
+    return content[start:], True
+
+
 def create_app(
     data: Path | None = None, *, run_worker=True, sample_root: Path | None = None
 ):
@@ -672,11 +684,27 @@ def create_app(
         valid_id(jid)
         store.job(jid)
         file = store.job_dir(jid) / "worker.log"
+        if not file.exists():
+            return {"text": "任务尚未开始", "truncated": False, "full_url": None}
+        text, truncated = tail_job_log(file.read_text(errors="replace"))
         return {
-            "text": file.read_text(errors="replace")[-16000:]
-            if file.exists()
-            else "任务尚未开始"
+            "text": text,
+            "truncated": truncated,
+            "full_url": f"/api/jobs/{jid}/log/full" if truncated else None,
         }
+
+    @app.get("/api/jobs/{jid}/log/full")
+    def log_full(jid: str):
+        valid_id(jid)
+        store.job(jid)
+        file = store.job_dir(jid) / "worker.log"
+        if not file.is_file():
+            raise HTTPException(404, "日志文件不存在")
+        return FileResponse(
+            file,
+            filename=f"{jid}.log",
+            media_type="text/plain; charset=utf-8",
+        )
 
     if (ROOT / "dist").is_dir():
         app.mount("/", StaticFiles(directory=ROOT / "dist", html=True), name="web")

@@ -4,7 +4,7 @@ import { enqueue, pending, acknowledge, type PendingFrame } from './queue';
 import { UploadPipeline } from './upload-pipeline';
 const mountViewer = async (...args: Parameters<typeof import('./viewer')['mountViewer']>) => (await import('./viewer')).mountViewer(...args);
 import { importVideo } from './media';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, type Backend, type ReconstructionDraft } from './session-state';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, formatJobLogNotice, type Backend, type ReconstructionDraft } from './session-state';
 
 type Job = { id:string; status:string; stage:string; progress:number; message:string; updated:number; report:Record<string,any>|null; config:Record<string,any> };
 type Frame = { id:string; width:number; height:number; metadata?:{source?:string;original_name?:string} };
@@ -555,7 +555,13 @@ async function showDownloads(){
 }
 async function showLog(){
   if(!job)return;const jid=job.id;
-  try{const data=await api(`/jobs/${jid}/log`);if(job?.id!==jid)return;dialog('任务日志',`<pre class="log-text">${esc(data.text||"暂时还没有日志输出。")}</pre>`,'log-dialog');}
+  try{
+    const data=await api<{text?:string;truncated?:boolean;full_url?:string|null}>(`/jobs/${jid}/log`);
+    if(job?.id!==jid)return;
+    const notice=formatJobLogNotice(data.truncated);
+    const banner=notice?`<div class="log-notice" role="status"><span>${esc(notice)}</span>${data.full_url?`<a class="text-button" href="${esc(data.full_url)}" download>下载完整日志</a>`:''}</div>`:'';
+    dialog('任务日志',`${banner}<pre class="log-text">${esc(data.text||"暂时还没有日志输出。")}</pre>`,'log-dialog');
+  }
   catch(error){toast((error as Error).message,true);}
 }
 function showGuide(){

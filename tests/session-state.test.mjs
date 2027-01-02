@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote } from '../.qa/unit/session-state.js';
+import { ReconstructionDrafts, defaultDraft, jobForLink, matchesJobTarget, reportPhotoIndex, sampleVideoTimes, formatImportSummary, formatDownloadColorNote, formatDownloadIntro, plyColorDescription, mobileGuideMarkup, formatAutoSharedCameraNote, formatJobLogNotice } from '../.qa/unit/session-state.js';
 
 test('editing a new run survives a rerender with the old completed job config', () => {
   const drafts = new ReconstructionDrafts();
@@ -208,4 +208,11 @@ test('formatAutoSharedCameraNote displays solved camera model including OPENCV f
     '',
   );
 });
+
+test('formatJobLogNotice shows omission message only when truncated', () => {
+  assert.equal(formatJobLogNotice(false), '');
+  assert.equal(formatJobLogNotice(undefined), '');
+  assert.match(formatJobLogNotice(true), /前文已省略/);
+});
+
 
