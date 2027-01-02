@@ -99,7 +99,7 @@ class Store:
             result["jobs"] = [
                 self.decode_job(x)
                 for x in db.execute(
-                    "SELECT * FROM jobs WHERE session_id=? ORDER BY created DESC",
+                    "SELECT * FROM jobs WHERE session_id=? ORDER BY created DESC, rowid DESC",
                     (sid,),
                 )
             ]
