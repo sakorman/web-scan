@@ -230,3 +230,30 @@ export function formatAutoSharedCameraNote(options: AutoSharedCameraNoteOptions)
   }
   return `已识别为同尺寸单相机采集，共享 ${model || 'RADIAL'} 镜头内参完成定位（${fmt(options.registeredImages)} / ${fmt(options.inputImages)} 张）。`;
 }
+
+export function latestSucceededJob<T extends { id: string; status: string }>(jobs: readonly T[]): T | null {
+  return jobs.find((item) => item.status === 'succeeded') ?? null;
+}
+
+export function isHistoricalJob<T extends { id: string; status: string }>(
+  jobs: readonly T[],
+  current: T | null | undefined,
+): boolean {
+  if (!current || current.status !== 'succeeded') return false;
+  const latest = latestSucceededJob(jobs);
+  return !!latest && latest.id !== current.id;
+}
+
+export function formatHistoricalJobTag(job: { id: string; updated?: number }): string {
+  if (typeof job.updated === 'number' && Number.isFinite(job.updated)) {
+    const formatted = new Intl.DateTimeFormat('zh-CN', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(job.updated * 1000);
+    return `历史版本 · ${formatted}`;
+  }
+  return `历史版本 · ${job.id.slice(0, 6)}`;
+}
