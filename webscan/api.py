@@ -72,8 +72,43 @@ def valid_id(value):
     return value
 
 
-def ingest_image(store, sid, raw, metadata):
+def _import_display_name(metadata, fallback_filename=None):
+    raw = metadata.get("original_name") if isinstance(metadata, dict) else None
+    if isinstance(raw, str) and raw.strip():
+        candidate = raw.strip()
+    elif isinstance(fallback_filename, str) and fallback_filename.strip():
+        candidate = fallback_filename.strip()
+    else:
+        return ""
+    return re.split(r"[/\\]", candidate)[-1].strip()[:120]
+
+
+def _format_image_ingest_error(error, name):
+    if isinstance(error, Image.DecompressionBombError):
+        return (
+            f"{name} 未能导入，图片像素过大。请缩小尺寸后重试。"
+            if name
+            else "无法读取图片：图片像素过大"
+        )
+    detail = str(error).strip()
+    if isinstance(error, ValueError) and detail in (
+        "原始图片超过 4800 万像素",
+        "图片尺寸过小",
+    ):
+        return (
+            f"{name} 未能导入（{detail}）。请更换或调整该照片后重试。"
+            if name
+            else f"无法读取图片：{detail}"
+        )
+    reason = f"（{detail}）" if detail else ""
+    if name:
+        return f"{name} 未能导入，文件可能损坏或不完整{reason}。请重新复制或导出这张照片后重试。"
+    return f"无法读取图片：{detail}" if detail else "无法读取图片"
+
+
+def ingest_image(store, sid, raw, metadata, filename=None):
     """Decode first; serialize final write with finalize through the same DB lock."""
+    display_name = _import_display_name(metadata, filename)
     try:
         # Let the explicit source limit return a product-facing error rather
         # than Pillow's warning.  No pixels are decoded before that check.
@@ -108,7 +143,7 @@ def ingest_image(store, sid, raw, metadata):
         ValueError,
         Image.DecompressionBombError,
     ) as e:
-        raise HTTPException(422, f"无法读取图片：{e}")
+        raise HTTPException(422, _format_image_ingest_error(e, display_name))
     sha = hashlib.sha256(content).hexdigest()
     with store.transaction() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -345,8 +380,16 @@ def create_app(
         raw = await file.read(MAX_FILE + 1)
         await file.close()
         if len(raw) > MAX_FILE:
-            raise HTTPException(413, "单张图片不能超过 16 MB")
-        return await asyncio.to_thread(ingest_image, store, sid, raw, meta)
+            display_name = _import_display_name(meta, file.filename)
+            raise HTTPException(
+                413,
+                f"{display_name} 超过 16 MB，未能导入。请压缩或更换后重试。"
+                if display_name
+                else "单张图片不能超过 16 MB",
+            )
+        return await asyncio.to_thread(
+            ingest_image, store, sid, raw, meta, file.filename
+        )
 
     @app.get("/api/sessions/{sid}/frames/{fid}")
     def frame_image(sid: str, fid: str):

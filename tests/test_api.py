@@ -262,3 +262,47 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_corrupt_image_error_identifies_original_filename_and_preserves_valid_uploads(client):
+    import json
+
+    sid = client.post("/api/sessions", json={"name": "batch-with-corrupt"}).json()["id"]
+
+    res1 = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("capture.jpg", photo("red"), "image/jpeg")},
+        data={"metadata": json.dumps({"source": "import", "original_name": "view01.jpg"})},
+    )
+    assert res1.status_code == 200
+
+    truncated = photo("green")[:15]
+    res2 = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("capture.jpg", truncated, "image/jpeg")},
+        data={"metadata": json.dumps({"source": "import", "original_name": "view02.jpg"})},
+    )
+    assert res2.status_code == 422
+    detail = res2.json()["detail"]
+    assert "view02.jpg" in detail
+    assert "未能导入" in detail
+    assert "请重新复制或导出" in detail
+
+    res3 = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("capture.jpg", photo("blue"), "image/jpeg")},
+        data={"metadata": json.dumps({"source": "import", "original_name": "view03.jpg"})},
+    )
+    assert res3.status_code == 200
+
+    # Valid images remain imported in the session.
+    frames = client.get(f"/api/sessions/{sid}").json()["frames"]
+    assert [f["metadata"]["original_name"] for f in frames] == ["view01.jpg", "view03.jpg"]
+
+    # When metadata.original_name is absent, fall back to uploaded multipart filename.
+    res_fallback = client.post(
+        f"/api/sessions/{sid}/frames",
+        files={"file": ("broken_direct.jpg", b"not a jpeg", "image/jpeg")},
+    )
+    assert res_fallback.status_code == 422
+    assert "broken_direct.jpg" in res_fallback.json()["detail"]
