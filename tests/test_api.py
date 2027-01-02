@@ -262,3 +262,64 @@ def test_parallel_arrival_keeps_capture_order_in_preview_and_frozen_manifest(cli
     assert [
         json.loads(f["metadata"])["capture_index"] for f in manifest["frames"]
     ] == list(range(12))
+
+
+def test_job_log_reads_brush_log_and_reports_terminal_state_without_files(client):
+    from webscan.worker import run
+
+    store = client.app.state.store
+    sid = client.post("/api/fixtures").json()["id"]
+
+    # 1. Completed job with empty worker.log but populated brush.log (e.g. SfM reused).
+    gpu_like_jid = client.post(
+        "/api/jobs",
+        json={"session_id": sid, "backend": "reference", "steps": 10, "resolution": 32, "max_points": 32},
+    ).json()["id"]
+    run(store.root, gpu_like_jid)
+    job_dir = store.job_dir(gpu_like_jid)
+    (job_dir / "worker.log").write_text("")
+    (job_dir / "brush.log").write_text("[brush_cli] Eval iter 1500: PSNR 19.1, ssim 0.86\n")
+    res_brush = client.get(f"/api/jobs/{gpu_like_jid}/log")
+    assert res_brush.status_code == 200
+    payload_brush = res_brush.json()
+    assert payload_brush["has_log"] is True
+    assert "Eval iter 1500" in payload_brush["text"]
+    assert payload_brush["status"] == "succeeded"
+
+    # 2. Historical completed job with both logs missing or empty: returns empty text + terminal metadata.
+    no_log_jid = client.post(
+        "/api/jobs",
+        json={"session_id": sid, "backend": "reference", "steps": 12, "resolution": 32, "max_points": 32},
+    ).json()["id"]
+    run(store.root, no_log_jid)
+    (store.job_dir(no_log_jid) / "worker.log").unlink(missing_ok=True)
+    (store.job_dir(no_log_jid) / "brush.log").unlink(missing_ok=True)
+    res_empty = client.get(f"/api/jobs/{no_log_jid}/log")
+    assert res_empty.status_code == 200
+    payload_empty = res_empty.json()
+    assert payload_empty["has_log"] is False
+    assert payload_empty["text"] == ""
+    assert payload_empty["status"] == "succeeded"
+    assert isinstance(payload_empty["updated"], (int, float))
+
+    # 3. Combining non-empty worker.log and brush.log preserves both sections.
+    (store.job_dir(gpu_like_jid) / "worker.log").write_text("[sfm] reused cache\n")
+    res_both = client.get(f"/api/jobs/{gpu_like_jid}/log").json()
+    assert "[sfm] reused cache" in res_both["text"]
+    assert "Eval iter 1500" in res_both["text"]
+
+
+def test_worker_run_writes_lifecycle_stdout_for_cpu_reference_job(client, capsys):
+    from webscan.worker import run
+
+    store = client.app.state.store
+    sid = client.post("/api/fixtures").json()["id"]
+    jid = client.post(
+        "/api/jobs",
+        json={"session_id": sid, "backend": "reference", "steps": 10, "resolution": 32, "max_points": 32},
+    ).json()["id"]
+    run(store.root, jid)
+    captured = capsys.readouterr()
+    assert f"开始任务 {jid}" in captured.out
+    assert "开始训练（backend=reference" in captured.out
+    assert "任务已完成" in captured.out
